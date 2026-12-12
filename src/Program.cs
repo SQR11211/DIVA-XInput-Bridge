@@ -1,12 +1,23 @@
-﻿using System;
+﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// This file is part of DIVA XInput Bridge.
+// You may redistribute and/or modify this program under the GNU General
+// Public License as published by the Free Software Foundation, either
+// version 3 of the License, or (at your option) any later version.
+// This program comes WITHOUT ANY WARRANTY. See LICENSE or
+// <https://www.gnu.org/licenses/> for details.
+
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
+[assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 DIVA XInput Bridge copyright holder.")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0-rc.6")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
 namespace XInputBridge
 {

@@ -1,4 +1,14 @@
-﻿$ErrorActionPreference = "Stop"
+﻿# Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of DIVA XInput Bridge.
+# You may redistribute and/or modify this program under the GNU General
+# Public License as published by the Free Software Foundation, either
+# version 3 of the License, or (at your option) any later version.
+# This program comes WITHOUT ANY WARRANTY. See LICENSE or
+# <https://www.gnu.org/licenses/> for details.
+
+$ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
 $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'

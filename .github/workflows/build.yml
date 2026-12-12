@@ -1,3 +1,13 @@
+# Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of DIVA XInput Bridge.
+# You may redistribute and/or modify this program under the GNU General
+# Public License as published by the Free Software Foundation, either
+# version 3 of the License, or (at your option) any later version.
+# This program comes WITHOUT ANY WARRANTY. See LICENSE or
+# <https://www.gnu.org/licenses/> for details.
+
 name: Windows x64
 on: [push, pull_request, workflow_dispatch]
 permissions:
@@ -22,10 +32,23 @@ jobs:
           $first = (Get-FileHash -LiteralPath $file).Hash
           .\package.ps1 -Client .\out\ViGEmClient.dll
           if ((Get-FileHash -LiteralPath $file).Hash -ne $first) { throw 'ZIP hash mismatch' }
+      - name: Prepare corresponding source and verify both archives
+        run: python source-package.py
+      - name: Check GitHub license detection
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $id = gh api "repos/$env:GITHUB_REPOSITORY/license?ref=$env:GITHUB_SHA" --jq .license.spdx_id
+          if ($LASTEXITCODE -or $id -notin @('GPL-3.0','GPL-3.0-or-later')) { throw "Unexpected license $id" }
+          Write-Host "GitHub detected $id. Project grant is GPL-3.0-or-later."
       - uses: actions/upload-artifact@v4
         with:
-          name: DIVA-Windows-x64-Portable
+          name: DIVA-Windows-x64-and-source
           path: |
             out/DIVA-*-win-x64.zip
             out/DIVA-*-win-x64.zip.sha256
+            out/DIVA-*-source.zip
+            out/DIVA-*-source.zip.sha256
           if-no-files-found: error

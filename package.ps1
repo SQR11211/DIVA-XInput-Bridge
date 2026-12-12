@@ -1,4 +1,14 @@
-﻿param([string]$Client = "$PSScriptRoot\..\XInputBridge\ViGEmClient.dll")
+﻿# Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This file is part of DIVA XInput Bridge.
+# You may redistribute and/or modify this program under the GNU General
+# Public License as published by the Free Software Foundation, either
+# version 3 of the License, or (at your option) any later version.
+# This program comes WITHOUT ANY WARRANTY. See LICENSE or
+# <https://www.gnu.org/licenses/> for details.
+
+param([string]$Client = "$PSScriptRoot\out\ViGEmClient.dll")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 function Get-BridgeHash([string]$Path) {
@@ -24,6 +34,7 @@ try {
     try {
         foreach ($path in $source) {
             $leaf = Split-Path -Leaf $path
+            if ($path -eq $Client) { $leaf = 'ViGEmClient.dll' }
             $e = $zip.CreateEntry($leaf, [IO.Compression.CompressionLevel]::Optimal)
             $e.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
             $data = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)

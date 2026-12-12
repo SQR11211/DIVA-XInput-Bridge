@@ -1,0 +1,72 @@
+name: Feature Request
+description: 提出操作情境與功能建議
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        請先移除帳號、使用者目錄、裝置序號、權杖及其他私人資訊。請勿上傳韌體、遊戲檔案或未授權資料。
+  - type: input
+    id: model
+    attributes:
+      label: 控制器型號
+      placeholder: iPega PG-SW056
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: PCB 或韌體版本（如已知）
+      description: 不必拆機或刷寫韌體。
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本、組建與架構
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DIVA XInput Bridge 版本
+      description: 請查看「關於」頁面。
+    validations:
+      required: true
+  - type: dropdown
+    id: slider
+    attributes:
+      label: 實體滑條模式
+      options:
+        - NORMAL
+        - ARCADE
+        - 兩者
+        - 未知或不適用
+    validations:
+      required: true
+  - type: dropdown
+    id: steam
+    attributes:
+      label: Steam Input 設定
+      options:
+        - 使用預設
+        - 強制啟用
+        - 強制停用
+        - 未知或不適用
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟或使用情境
+      description: 請依序說明如何連接、設定及操作，並列出預期與實際結果。
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 希望改善的操作、現有替代做法及預期結果
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 診斷日誌（選填）
+      description: 從「診斷」匯出，檢查私人資訊後只貼上與問題有關的片段。公開議題的內容所有人都能看到。
+      render: text

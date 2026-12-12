@@ -1,4 +1,14 @@
-﻿using System;
+﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// This file is part of DIVA XInput Bridge.
+// You may redistribute and/or modify this program under the GNU General
+// Public License as published by the Free Software Foundation, either
+// version 3 of the License, or (at your option) any later version.
+// This program comes WITHOUT ANY WARRANTY. See LICENSE or
+// <https://www.gnu.org/licenses/> for details.
+
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -780,15 +790,17 @@ namespace XInputBridge
 
         void About()
         {
-            Section("DIVA XInput Bridge   /   v1.0.0-rc.6");
+            Section("DIVA XInput Bridge   /   v1.0.0");
             Line(T("Project DIVA 專用 Windows x64 控制器轉譯工具。",
                 "Windows x64 controller bridge for Project DIVA."));
             Value(T("目標機型","Target model")).Text="iPega PG-SW056";
             Value(T("主機板","Board")).Text="BM-945(SW056)-V1.1";
             Value(T("執行環境","Runtime")).Text=".NET Framework 4.8   /   WinForms";
-            Section(T("介面測試版","UI Beta"));
-            Line(T("PG-SW056 按鍵已實測，遊戲相容性仍待驗證。",
-                "PG-SW056 buttons verified. Game compatibility testing pending."),56);
+            Section(T("自由軟體授權","Free software license"));
+            Line("Copyright (c) 2026 DIVA XInput Bridge copyright holder.",48);
+            Line("GNU GPL v3.0 or later   /   GPL-3.0-or-later");
+            Line(T("可依 GPL 條款修改及再散布。本程式不提供擔保。全文見 LICENSE。",
+                "You may modify and redistribute under the GPL. No warranty. See LICENSE."),58);
             Line(T("本程式與硬體及遊戲廠商無隸屬關係。第三方資訊請參閱隨附聲明。",
                 "Independent project. See bundled third-party notices."),54);
         }
