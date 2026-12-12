@@ -26,6 +26,7 @@ namespace XInputBridge
         readonly Font emphasis, heading, mono;
         readonly float scale;
         readonly Bridge bridge;
+        bool suspended;
         readonly bool offline, monitor, noPaint;
         MappingOptions o;
         int position, selection;
@@ -135,7 +136,11 @@ namespace XInputBridge
             {
                 long code=m.WParam.ToInt64();
                 if (m.Msg==0x219 && (code==7 || code==0x8000)) bridge.Arrived();
-                if (m.Msg==0x218 && (code==4 || code==18 || code==7)) bridge.Suspend(code==4);
+                if (m.Msg==0x218 && (code==4 || code==18 || code==7) && suspended!=(code==4))
+                {
+                    suspended=code==4;
+                    bridge.Suspend(suspended);
+                }
             }
             base.WndProc(ref m);
         }
@@ -577,12 +582,13 @@ namespace XInputBridge
             Value(T("主機板","Board")).Text="BM-945(SW056)-V1.1";
             Value(T("執行環境","Runtime")).Text=".NET Framework 4.8   /   WinForms";
             Section(T("驗收版本","Release candidate"));
-            Line(T("按鍵來源與遊戲相容性仍待驗證。僅供本機測試，請勿散布。",
+            Line(T("按鍵來源與遊戲相容性仍待驗證。此版本供本機驗收。",
                 "Button sources and game support pending verification. Local testing only."),56);
             Line(T("本程式與硬體及遊戲廠商無隸屬關係。第三方資訊請參閱隨附聲明。",
                 "Independent project. See bundled third-party notices."),54);
         }
     }
 }
+
 
 

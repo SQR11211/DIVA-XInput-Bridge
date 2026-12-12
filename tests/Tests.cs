@@ -191,8 +191,15 @@ class Tests
         {
             using (var guard=new Mutex(true,"DivaXInputBridge_SingleInstance",out bool first))
             {
-            if (!first && args.Any(a=>a.StartsWith("--live") || a=="--ui-live" || a=="--native"))
+            if (!first && args.Any(a=>a.StartsWith("--live") || a=="--ui-live" || a=="--native" || a=="--verify"))
                 throw new InvalidOperationException("Close the other bridge before live tests");
+            if (args.Contains("--verify"))
+            {
+                Program.SetProcessDPIAware();
+                System.Windows.Forms.Application.EnableVisualStyles();
+                using (var verify=new Verify()) System.Windows.Forms.Application.Run(verify);
+                return 0;
+            }
             if (args.Contains("--ui")) { Screens(); return 0; }
             if (args.Contains("--ui-live")) { UiLive(); return 0; }
             if (args.Length==2 && args[0]=="--replay") { Replay(args[1]); return 0; }
@@ -379,6 +386,7 @@ class Tests
         Console.WriteLine("PASS ViGEm neutral attach/remove x3");
     }
 }
+
 
 
 

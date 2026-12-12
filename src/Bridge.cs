@@ -63,9 +63,9 @@ namespace XInputBridge
         volatile MappingOptions options;
         Snapshot state;
         Recording recording;
-        bool requested, sleeping, exit;
+        bool requested, sleeping, exit, arrivalDuringScan;
         IOutput pad;
-        public bool Finished => !worker.IsAlive;
+        
 
         public Bridge(MappingOptions o, Func<WaitHandle,IInput> discover, Func<IOutput> backend)
         {
@@ -84,8 +84,11 @@ namespace XInputBridge
         public void Arrived()
         {
             lock (sync)
-                if (requested && !sleeping && options.Reconnect && state.Life == Life.Disconnected)
-                    change.Set();
+            {
+                if (!requested || sleeping || !options.Reconnect) return;
+                if (state.Life == Life.Disconnected) change.Set();
+                if (state.Life == Life.Connecting && !state.Usb) arrivalDuringScan = true;
+            }
         }
 
         public Snapshot Read(byte[] raw = null)
@@ -102,7 +105,15 @@ namespace XInputBridge
             lock (sync) { var old = recording; recording = next; return old; }
         }
         public int Recorded { get { lock (sync) return recording?.Count ?? -1; } }
-        public string Log { get { lock (sync) return string.Join(Environment.NewLine, events); } }
+        public string Log
+        {
+            get
+            {
+                string[] lines;
+                lock (sync) lines = events.ToArray();
+                return string.Join(Environment.NewLine, lines);
+            }
+        }
         public void Note(string text)
         {
             lock (sync)
@@ -144,6 +155,7 @@ namespace XInputBridge
                     active = requested && !sleeping;
                     if (change.WaitOne(0)) failures = 0;
                     change.Reset();
+                    arrivalDuringScan = false;
                     if (!active) Transition(Life.Disconnected);
                 }
                 if (!active) { change.WaitOne(); continue; }
@@ -185,7 +197,11 @@ namespace XInputBridge
                 if (change.WaitOne(0)) continue;
                 if (missing)
                 {
-                    Transition(Life.Disconnected);
+                    lock (sync)
+                    {
+                        Transition(Life.Disconnected);
+                        if (arrivalDuringScan) change.Set();
+                    }
                     change.WaitOne(); // WM_DEVICECHANGE or explicit rescan
                 }
                 else if (options.Reconnect && ++failures <= 3)
@@ -223,7 +239,7 @@ namespace XInputBridge
             }
             var packet = new byte[64];
             long window = Stopwatch.GetTimestamp();
-            int count = 0, invalid = 0;
+            int count = 0, invalid = 0, stableWindows = 0;
             uint held = 0;
             bool first = true, armed = false, awaitingReply = true;
             while (!change.WaitOne(0))
@@ -275,7 +291,7 @@ namespace XInputBridge
                         state.Hz = count * (double)Stopwatch.Frequency / (start - window);
                         count = 0;
                         window = start;
-                        failures = 0;
+                        if (++stableWindows == 10) failures = 0;
                     }
                     // Learn only a complete single-bit press between two idle frames.
                     if (input.Buttons == 0)
@@ -302,4 +318,5 @@ namespace XInputBridge
         }
     }
 }
+
 

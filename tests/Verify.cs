@@ -1,0 +1,101 @@
+﻿using System;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+using XInputBridge;
+
+// Separate from the shipping UI. Never injects an input or changes the user's profile.
+internal sealed class Verify : Form
+{
+    readonly Label title = new Label { Dock=DockStyle.Top,Height=76,TextAlign=ContentAlignment.MiddleCenter };
+    readonly Label info = new Label { Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter };
+    readonly Button next = new Button { Dock=DockStyle.Bottom,Height=54,Text="開始 NORMAL" };
+    readonly Timer timer = new Timer {Interval=40};
+    readonly Bridge bridge;
+    readonly string prefix;
+    int mode, index;
+    long cycle,session;
+    bool active;
+    string[] tasks = {"左搖桿上下左右，再放開","右搖桿上下左右，再放開","滑條左右各滑一次，再放開","四鍵快速連打，同按並長按 5 秒，再放開"};
+    string Mode => mode==0?"NORMAL":"ARCADE";
+    string Key => index<MappingOptions.Keys.Length?MappingOptions.Keys[index]:tasks[index-MappingOptions.Keys.Length];
+
+    public Verify()
+    {
+        Text="DIVA  /  實機逐鍵記錄   ·   僅讀取";
+        Font=new Font("Microsoft JhengHei UI",12);
+        title.Font=new Font(Font.FontFamily,18,FontStyle.Bold);
+        BackColor=Color.FromArgb(23,29,37);
+        ForeColor=Color.White;
+        next.BackColor=Color.FromArgb(33,102,152);
+        next.FlatStyle=FlatStyle.Flat;
+        ClientSize=new Size(630,250);
+        StartPosition=FormStartPosition.CenterScreen;
+        Controls.Add(info); Controls.Add(title); Controls.Add(next);
+        prefix=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"verify-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-");
+        bridge=new Bridge(new MappingOptions(),HidTransport.Find,null);
+        next.Click+=(s,e)=>{
+            if (mode==2) { Close(); return; }
+            var snap=bridge.Read();
+            if (!active)
+            {
+                if (!snap.Input.Connected) return;
+                active=true; index=0; cycle=snap.Cycle; session=snap.Session;
+                bridge.Exchange(new Recording(Mode));
+            }
+            else Advance(index<MappingOptions.Keys.Length ? "skip" : "manual");
+        };
+        timer.Tick+=(s,e)=>Tick();
+        timer.Start();
+        FormClosed+=(s,e)=>{
+            timer.Dispose();
+            var rec=bridge.Exchange(null);
+            bridge.Dispose();
+            if (rec!=null) rec.Export(prefix+Mode+"-partial.csv");
+        };
+    }
+
+    void Advance(string result)
+    {
+        var snap=bridge.Read();
+        File.AppendAllText(prefix+"labels.log",Mode+"  "+bridge.Recorded+"  "+Key+"  "+result+Environment.NewLine);
+        cycle=snap.Cycle;
+        if (++index==MappingOptions.Keys.Length+tasks.Length)
+        {
+            bridge.Exchange(null).Export(prefix+Mode+".csv");
+            active=false;
+            mode++;
+        }
+    }
+
+    void Tick()
+    {
+        if (mode==2)
+        {
+            title.Text="記錄完成"; info.Text="CSV 與按鍵標記已存至測試程式旁。"; next.Text="結束"; return;
+        }
+        var s=bridge.Read();
+        next.Enabled=s.Input.Connected;
+        if (!active)
+        {
+            title.Text="請將實體開關切到 "+Mode;
+            info.Text=s.Input.Connected?"請先放開所有按鍵。開始後依畫面提示逐一操作。\n每個模式最多約 120 秒，沒有該鍵可略過。":s.Error??"等待 USB 控制器";
+            next.Text="開始 "+Mode;
+            return;
+        }
+        if (s.Session!=session || bridge.Recorded>=15000)
+        {
+            bridge.Exchange(null).Export(prefix+Mode+"-partial-"+DateTime.Now.Ticks+".csv");
+            active=false;
+            return;
+        }
+        bool key=index<MappingOptions.Keys.Length;
+        title.Text=Mode+"  /  "+(key?"按下並放開  ":"")+Key;
+        info.Text=$"第 {index+1} / 22 項     ·     {bridge.Recorded} / 15000 筆\n"+
+            (key?"僅按一鍵，放開後自動前進。大鍵由左至右為 △ □ × ○。":"完成操作後按下方按鈕。");
+        next.Text=key?"略過此鍵":"完成，下一項";
+        if (s.Cycle!=cycle && key)
+            Advance(s.Cycle==cycle+1 ? $"0x30 B{3+s.Released/8}.{s.Released%8} 0-1-0" : "ambiguous");
+        cycle=s.Cycle;
+    }
+}
