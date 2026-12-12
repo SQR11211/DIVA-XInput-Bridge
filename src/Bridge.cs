@@ -12,7 +12,8 @@ namespace XInputBridge
     {
         public Life Life;
         public string Error;
-        public bool Target, Usb;
+        public bool Target, Usb, AwaitingAction;
+        public int Corrected;
         public SwitchProState Input;
         public XUSB_REPORT Output;
         public long Good, Bad, Cycle, Session, Replies;
@@ -187,7 +188,7 @@ namespace XInputBridge
                                     {
                                         state.Input = default;
                                         state.Output = default;
-                                        state.Usb = state.Target = false;
+                                        state.Usb = state.Target = state.AwaitingAction = false;
                                         state.Hz = state.Milliseconds = state.Length = 0;
                                     }
                                 }
@@ -248,28 +249,38 @@ namespace XInputBridge
             long window = Stopwatch.GetTimestamp();
             int count = 0, invalid = 0, stableWindows = 0;
             uint held = 0;
-            bool first = true, armed = false, awaitingReply = true;
+            bool first = true, armed = false;
+            bool awaitingAction=pad!=null;
+            var reports=new SessionReports();
+            int corrected=0;
             while (!change.WaitOne(0))
             {
                 int n = device.Read(packet);
                 long start = Stopwatch.GetTimestamp();
                 if (change.WaitOne(0)) return;
-                // Observed one 21 .. 80 30 handshake ACK among the first input frames.
-                if (awaitingReply && n == 64 && packet[0] == 0x21 && packet[13] == 0x80 && packet[14] == 0x30)
+                var kind=reports.Read(packet,n,start,out var input);
+                if (kind==ReportKind.Reply)
                 {
-                    awaitingReply = false;
                     lock (sync) { state.Replies++; recording?.Add(packet,n,start); }
                     continue;
                 }
-                if (count >= 8) awaitingReply = false;
-                bool valid = ReportParser.TryParse(packet, n, out var input);
+                bool valid=kind==ReportKind.Input;
                 var output = valid && pad != null ? Mapper.Map(input, options) : default;
                 pad?.Send(output);
+                if (awaitingAction && (output.wButtons!=0 || output.bLeftTrigger!=0 || output.bRightTrigger!=0 ||
+                    output.sThumbLX!=0 || output.sThumbLY!=0 || output.sThumbRX!=0 || output.sThumbRY!=0))
+                    awaitingAction=false;
                 double ms = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
 
                 lock (sync)
                 {
                     state.Target = pad != null;
+                    state.AwaitingAction=awaitingAction;
+                    if (reports.Corrected!=corrected)
+                    {
+                        state.Corrected++;
+                        corrected=reports.Corrected;
+                    }
                     state.Length = n;
                     Buffer.BlockCopy(packet, 0, latest, 0, n);
                     recording?.Add(packet, n, start, pad != null && valid ? ms : 0);

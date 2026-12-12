@@ -405,7 +405,7 @@ namespace XInputBridge
                 ShowText(status,"●  "+(running?LifeText(s.Life):T("已停止","Stopped")));
                 Tint(status,s.Life==Life.Connected?Live:s.Life==Life.Error?Warning:Muted);
             }
-            if (changed || s.Usb!=previous.Usb || s.Target!=previous.Target || s.Error!=previous.Error)
+            if (changed || s.Usb!=previous.Usb || s.Target!=previous.Target || s.Error!=previous.Error || s.AwaitingAction!=previous.AwaitingAction)
                 page.State?.Invoke(s);
             if (page.LiveInput!=null && Due(now,ref nextFrame,60)) page.LiveInput(s);
             if (page.Numbers!=null && Due(now,ref nextNumbers,25)) page.Numbers(s);
@@ -445,8 +445,10 @@ namespace XInputBridge
                 Tint(usb,s.Usb?Live:Muted);
                 ShowText(x,s.Target?"Xbox 360   /   XInput":monitor?T("僅監視","Monitor only"):T("未掛載","Not attached"));
                 ShowText(driver,"ViGEmBus   /   "+(s.Target?T("已連線","Connected"):T("未連線","Offline")));
-                Tint(detail,s.Error==null?Muted:Warning);
-                ShowText(detail,s.Error??T("若遊戲重複輸入，請停用該遊戲的 Steam Input。","For duplicate inputs, disable Steam Input for this game."));
+                Tint(detail,s.Error==null && !s.AwaitingAction?Muted:Warning);
+                ShowText(detail,s.Error??(s.AwaitingAction ?
+                    T("啟動遊戲前請按放一個大鍵，讓 XInput 更新初始軸值。","Before playing, press and release a face button to sync XInput axes.") :
+                    T("若遊戲重複輸入，請停用該遊戲的 Steam Input。","For duplicate inputs, disable Steam Input for this game.")));
             };
             double rate=-1;
             page.Statistics=s=>{ if (rate!=s.Hz) { rate=s.Hz; ShowText(hz,Rate(s)); } };
@@ -578,8 +580,8 @@ namespace XInputBridge
 
         void Axes()
         {
-            var rawAxes=Value(T("原始軸  L / R","Raw axes  L / R"));
-            var output=Value(T("輸出軸  L / R","Output axes  L / R"));
+            var rawAxes=Value(T("解析軸  L / R","Parsed axes  L / R"));
+            var output=Value(T("送出軸  L / R","Sent axes  L / R"));
             rawAxes.Font=output.Font=mono;
             Snapshot last=default;
             page.Numbers=s=>{
@@ -709,7 +711,7 @@ namespace XInputBridge
         void Diagnostics()
         {
             var info=Value(T("回報 ID / 長度 / 頻率","ID / bytes / rate"));
-            var counts=Value(T("有效 / 回覆 / 錯誤","Valid / ACK / invalid"));
+            var counts=Value(T("有效 / 回覆 / 錯誤 / 校正","Valid / ACK / bad / adjusted"));
             var latency=Value(T("解析至送出（最近一筆）","Parse to send (last)"));
             Section(T("原始封包","Raw HID report"));
             var hex=LabelOf("",Muted,mono);
@@ -755,8 +757,8 @@ namespace XInputBridge
             page.Statistics=s=>{
                 if (firstUpdate || length!=last.Length || id!=raw[0] || last.Hz!=s.Hz)
                     ShowText(info,length==0?"—":"0x"+raw[0].ToString("X2")+"   /   "+length+"   /   "+Rate(s));
-                if (firstUpdate || last.Good!=s.Good || last.Replies!=s.Replies || last.Bad!=s.Bad)
-                    ShowText(counts,$"{s.Good}   /   {s.Replies}   /   {s.Bad}");
+                if (firstUpdate || last.Good!=s.Good || last.Replies!=s.Replies || last.Bad!=s.Bad || last.Corrected!=s.Corrected)
+                    ShowText(counts,$"{s.Good}   /   {s.Replies}   /   {s.Bad}   /   {s.Corrected}");
                 if (firstUpdate || last.Target!=s.Target || last.Input.Connected!=s.Input.Connected || last.Milliseconds!=s.Milliseconds)
                     ShowText(latency,s.Target && s.Input.Connected?s.Milliseconds.ToString("F4")+" ms":"—");
                 last=s;
@@ -778,7 +780,7 @@ namespace XInputBridge
 
         void About()
         {
-            Section("DIVA XInput Bridge   /   v1.0.0-rc.3.ui-beta.1");
+            Section("DIVA XInput Bridge   /   v1.0.0-rc.6");
             Line(T("Project DIVA 專用 Windows x64 控制器轉譯工具。",
                 "Windows x64 controller bridge for Project DIVA."));
             Value(T("目標機型","Target model")).Text="iPega PG-SW056";

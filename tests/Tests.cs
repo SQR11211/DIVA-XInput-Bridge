@@ -116,6 +116,76 @@ class Tests
         }
     }
 
+    static void StartupReports()
+    {
+        var stream=new SessionReports();
+        byte[] usb=new byte[64],ack=Frame();
+        usb[0]=0x81; usb[1]=1;
+        ack[0]=0x21; ack[13]=0x90; ack[14]=0x10; ack[15]=0x3d; ack[16]=0x60; ack[19]=0x19;
+        long t=0;
+        SwitchProState Input(byte[] bytes)
+        {
+            Assert(stream.Read(bytes,64,t,out var state)==ReportKind.Input,"expected input");
+            t+=Stopwatch.Frequency/125;
+            return state;
+        }
+        void Reply(byte[] bytes) => Assert(stream.Read(bytes,64,t,out _)==ReportKind.Reply,"expected reply");
+        Reply(usb);
+        var frame=Frame(2);
+        frame[6]=frame[9]=240; frame[7]=frame[10]=15;
+        for (byte i=1;i<=5;i++)
+        {
+            frame[1]=i; frame[12]=(byte)(9+i);
+            var r=Input(frame);
+            Assert(r.LX==(i<=4?2048:4080) && r.LX==r.RX && r.Buttons==2,"startup axes only");
+        }
+        Input(Frame());
+        Reply(ack);
+        var left=Frame(15);
+        left[7]=0; left[10]=15;
+        for (byte phase=9;phase<=12;phase++)
+        {
+            left[12]=phase;
+            var r=Input(left);
+            Assert(r.LX==(phase<=11?2048:0) && r.RX==3840 && r.Buttons==15,"reply transient");
+        }
+        Assert(stream.Corrected==7 && left[7]==0 && frame[7]==15,"original bytes preserved");
+        left[12]=9;
+        Reply(ack);
+        Assert(Input(left).LX==0,"already holding left");
+        Input(Frame());
+        Reply(ack);
+        t+=Stopwatch.Frequency/10;
+        Assert(Input(left).LX==0,"expired marker");
+        Input(Frame());
+        Reply(ack);
+        Input(Frame());
+        left[12]=10;
+        Assert(Input(left).LX==0,"intervening normal input ends adjustment");
+        for (int start=0;start<4;start++)
+        {
+            Input(Frame());
+            Reply(ack);
+            for(int k=0;k<4;k++)
+            {
+                left[12]=(byte)(9+((start+k)%4));
+                Assert(Input(left).LX==(k<3?2048:0),"independent phase "+start);
+            }
+        }
+        Input(Frame());
+        ack[15]=0x10; ack[16]=0x80; ack[19]=24;
+        Reply(ack);
+        left[12]=9;
+        Assert(Input(left).LX==0,"unrelated reply");
+        Reply(ack); Reply(ack); Reply(ack);
+        Assert(stream.Read(ack,64,t,out _)==ReportKind.Invalid,"reply flood");
+        Assert(stream.Read(ack,63,t,out _)==ReportKind.Invalid,"short reply");
+        Assert(stream.Read(null,64,t,out _)==ReportKind.Invalid,"missing data");
+        stream=new SessionReports();
+        frame[1]=1; frame[12]=10;
+        Assert(Input(frame).LX==4080,"no startup marker");
+    }
+
     static void Core()
     {
         var o = new MappingOptions();
@@ -173,6 +243,16 @@ class Tests
             Assert(result.sThumbLX > 32000 && result.sThumbRX > 32000 &&
                 result.sThumbLY == 0 && result.sThumbRY == 0, "horizontal did not move Y");
         }
+        // Confirm-key swap must leave the other two face buttons unchanged.
+        var swapped=o.Copy();
+        int first=swapped.Map[2]; swapped.Map[2]=swapped.Map[3]; swapped.Map[3]=first;
+        int[] afterSwap={0x8000,0x4000,0x2000,0x1000};
+        for (int k=0;k<4;k++)
+        {
+            ReportParser.TryParse(Frame(1u<<bits[k]),64,out var face);
+            Assert(Mapper.Map(face,swapped).wButtons==afterSwap[k],"confirm swap "+k);
+        }
+        Assert(Mapper.Map(idle,swapped).Equals(default(XUSB_REPORT)),"release after swap");
         o.Bind(0,3);
         o.Map[0] = 1;
         string path = "out/test.ini";
@@ -212,10 +292,34 @@ class Tests
     {
         try
         {
+            // Observe the shipping process from outside. Never open HID or create a target here.
+            if (args.Length==2 && args[0]=="--watch-xinput")
+            {
+                WatchXInput(int.Parse(args[1]));
+                return 0;
+            }
             using (var guard=new Mutex(true,"DivaXInputBridge_SingleInstance",out bool first))
             {
-            if (!first && args.Any(a=>a.StartsWith("--live") || a=="--ui-live" || a=="--native" || a=="--verify"))
+            if (!first && args.Any(a=>a.StartsWith("--live") || a=="--ui-live" || a=="--native" || a=="--verify" || a=="--missing-client"))
                 throw new InvalidOperationException("Close the other bridge before live tests");
+            if (args.Contains("--missing-client"))
+            {
+                Assert(!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ViGEmClient.dll")),
+                    "Run a separate copy of Tests.exe in an empty folder");
+                int slots=Slots();
+                using (var bridge=new Bridge(new MappingOptions(),HidTransport.Find,()=>new ViGEm.Pad()))
+                {
+                    Until(()=>bridge.Read().Life==Life.Error && bridge.Read().Good>=100,"monitor without client");
+                    var s=bridge.Read();
+                    Assert(s.Usb && s.Input.Connected && !s.Target && s.Output.Equals(default(XUSB_REPORT)),
+                        "missing client monitor state");
+                    Assert(s.Error!=null && s.Error.Contains("ViGEmClient.dll"),"missing client message");
+                    Console.WriteLine($"Missing client: {s.Error}, reports={s.Good}, target={s.Target}");
+                }
+                Assert(Slots()==slots,"unexpected XInput slot");
+                Console.WriteLine("PASS no native client, live monitor only");
+                return 0;
+            }
             if (args.Contains("--verify"))
             {
                 Program.SetProcessDPIAware();
@@ -225,8 +329,9 @@ class Tests
             }
             if (args.Contains("--ui")) { Screens(); UiProfile.CheckRepaints(); return 0; }
             if (args.Contains("--ui-live")) { UiLive(); return 0; }
-            if (args.Length==2 && args[0]=="--replay") { Replay(args[1]); return 0; }
-            Core(); Lifecycle(); Bench();
+            if (args.Length==2 && (args[0]=="--replay" || args[0]=="--replay-idle-reconnect"))
+            { Replay(args[1],args[0]=="--replay-idle-reconnect"); return 0; }
+            Core(); StartupReports(); Lifecycle(); Bench();
             Console.WriteLine("PASS " + checkedCount);
             if (args.Contains("--native")) Native();
             if (args.Contains("--live")) Live(args.Contains("--soak"));
@@ -239,8 +344,65 @@ class Tests
     [DllImport("xinput1_4.dll")] static extern int XInputGetState(int slot, out State s);
     [StructLayout(LayoutKind.Sequential)] struct State { public uint Packet; public XUSB_REPORT Gamepad; }
     static int Slots() => Enumerable.Range(0,4).Count(i => XInputGetState(i,out _) == 0);
-    static void Replay(string path)
+    static void WatchXInput(int seconds)
     {
+        if (seconds<1 || seconds>1800) throw new ArgumentOutOfRangeException(nameof(seconds));
+        int mask=0;
+        for (int i=0;i<4;i++) if (XInputGetState(i,out _)==0) mask|=1<<i;
+        Console.WriteLine("Initial XInput slot mask 0x{0:X}. Start the bridge now.",mask);
+        var time=Stopwatch.StartNew();
+        int slot=-1,attachments=0,changes=0;
+        long scan=0;
+        XUSB_REPORT last=default;
+        while (time.Elapsed.TotalSeconds<seconds)
+        {
+            long now=time.ElapsedMilliseconds;
+            if (now>=scan)
+            {
+                scan=now+250;
+                int found=-1;
+                for (int i=0;i<4;i++)
+                {
+                    if ((mask&(1<<i))!=0 || XInputGetState(i,out _)!=0) continue;
+                    Assert(found<0,"Multiple new XInput slots. Check for duplicate devices.");
+                    found=i;
+                }
+                if (slot<0 && found>=0)
+                {
+                    slot=found;
+                    attachments++;
+                    Console.WriteLine("{0} ms attach slot={1}",now,slot);
+                    last=default;
+                }
+            }
+            if (slot<0) { Thread.Sleep(50); continue; }
+            int result=XInputGetState(slot,out var state);
+            if (result==1167)
+            {
+                Console.WriteLine("{0} ms removed slot={1}",now,slot);
+                slot=-1;
+                continue;
+            }
+            Assert(result==0,"XInputGetState error "+result);
+            var r=state.Gamepad;
+            if (!r.Equals(last))
+            {
+                Console.WriteLine("{0} ms keys={1:X4} LT={2} RT={3} L={4},{5} R={6},{7}",
+                    now,r.wButtons,r.bLeftTrigger,r.bRightTrigger,r.sThumbLX,r.sThumbLY,r.sThumbRX,r.sThumbRY);
+                last=r;
+                changes++;
+            }
+            Thread.Sleep(4);
+        }
+        Console.WriteLine("Observed attachments={0} changes={1} final slot={2}",attachments,changes,slot);
+        Assert(attachments>0,"No new XInput slot observed");
+    }
+    static void Replay(string path,bool reconnect)
+    {
+        var stream=new SessionReports();
+        int corrected=0,replies=0,breaks=0;
+        bool sawLeft=false,sawRight=false;
+        XUSB_REPORT final=default;
         var options=new MappingOptions();
         int valid=0, rejected=0, edges=0, neutral=0, chord=0;
         int up=0, down=0;
@@ -255,16 +417,31 @@ class Tests
             if (columns.Length!=4) throw new InvalidDataException(line);
             long t=long.Parse(columns[0]);
             Assert(t>=last,"timestamp");
+            if (last>=0 && t-last>150000) { stream=new SessionReports(); breaks++; }
             last=t;
             var data=columns[3].Length==0?Array.Empty<byte>():columns[3].Split('-').Select(h=>Convert.ToByte(h,16)).ToArray();
             Assert(data.Length==int.Parse(columns[2]),"length mismatch");
-            if (!ReportParser.TryParse(data,data.Length,out var s))
+            int previous=stream.Corrected;
+            var kind=stream.Read(data,data.Length,(long)(t*(Stopwatch.Frequency/1e6)),out var s);
+            corrected+=stream.Corrected-previous;
+            if (kind!=ReportKind.Input)
             {
+                if (kind==ReportKind.Reply) replies++;
                 Assert(Mapper.Map(s,options).Equals(default(XUSB_REPORT)), "reject leaked input");
                 rejected++;
                 continue;
             }
             var r=Mapper.Map(s,options);
+            if (reconnect)
+            {
+                Assert(s.Buttons==0 || s.Buttons==2,"unexpected button in idle fixture");
+                if (edges<2)
+                    Assert(r.sThumbLX==0 && r.sThumbLY==0 && r.sThumbRX==0 && r.sThumbRY==0,
+                        "idle reconnect axis at "+t);
+                sawLeft |= r.sThumbLX!=0;
+                sawRight |= r.sThumbRX!=0;
+                final=r;
+            }
             int buttons=data[3] | data[4]<<8 | data[5]<<16, expected=0;
             for(int i=0;i<masks.Length;i++) if ((buttons & (1<<i))!=0) expected |= masks[i];
             Assert(r.wButtons==expected && r.bLeftTrigger==((data[5]&128)!=0?255:0)
@@ -293,6 +470,14 @@ class Tests
                 before=s.Buttons;
             }
             valid++;
+        }
+        if (reconnect)
+        {
+            Console.WriteLine($"Reconnect sessions={breaks+1} replies={replies} adjusted={corrected}");
+            bool idle=corrected==18 && valid==11454 && !sawLeft && !sawRight;
+            bool slide=corrected==19 && valid==7330 && sawLeft && sawRight;
+            Assert(breaks==1 && replies==14 && rejected==replies && (idle || slide) &&
+                edges==2 && before==0 && final.Equals(default(XUSB_REPORT)),"M4 reconnect fixture");
         }
         Assert(valid>0,"empty capture");
         Console.WriteLine($"Replay inputs={valid} non-input={rejected} button changes={edges} four-held={chord} idle={neutral} Y+={up} Y-={down}");
@@ -391,7 +576,9 @@ class Tests
             long previous = 0;
             var watch = Stopwatch.StartNew();
             var cpu = process.TotalProcessorTime;
-            for (int i=0; i<(soak ? 6000 : 150); i++)
+            int iterations=soak ? 6000 : 150;
+            int completed=0;
+            for (int i=0; i<iterations; i++)
             {
                 Thread.Sleep(33);
                 var s = bridge.Read(raw);
@@ -406,6 +593,7 @@ class Tests
                     Console.WriteLine(BitConverter.ToString(raw,0,Math.Min(12,s.Length)));
                     if (!s.Input.Connected) break;
                 }
+                completed++;
             }
             bridge.Exchange(null);
             if (record.Count > 0) record.Export("out/live-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
@@ -417,7 +605,10 @@ class Tests
                 Console.WriteLine("Recorded reports {0} parse/map/send us median={1:F3} p99={2:F3} max={3:F3}",
                     all.Length,all[all.Length/2]*1000,all[all.Length*99/100]*1000,all.Last()*1000);
             }
-            Assert(timings.Count > 0,"live USB to ViGEm");
+            Assert(completed==iterations,"live test ended before its sampling window completed");
+            var final=bridge.Read();
+            Assert(timings.Count > 0 && final.Target && final.Input.Connected && final.Good>0,"live USB to ViGEm");
+            Assert(final.Session==1 && final.Bad==0 && final.Life==Life.Connected,"uninterrupted valid HID session");
             timings.Sort();
             Console.WriteLine("UI samples {0} parse/map/ViGEm us median={1:F3} p99={2:F3} max={3:F3}",
                 timings.Count,timings[timings.Count/2],timings[timings.Count*99/100],timings.Last());
