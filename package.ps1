@@ -27,6 +27,10 @@ try {
             $e = $zip.CreateEntry($leaf, [IO.Compression.CompressionLevel]::Optimal)
             $e.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
             $data = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path).Path)
+            if ($leaf -notmatch '\.(dll|exe)$') {
+                $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $path).Path)
+                $data = [Text.Encoding]::UTF8.GetBytes($text.Replace("`r`n","`n"))
+            }
             $output = $e.Open()
             try { $output.Write($data,0,$data.Length) } finally { $output.Dispose() }
         }
@@ -35,3 +39,4 @@ try {
 $hash = Get-BridgeHash $dest
 "$hash  $archive" | Set-Content -Encoding ASCII "$dest.sha256"
 Write-Output "$dest  $hash"
+
