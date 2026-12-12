@@ -23,7 +23,7 @@ class Tests
         b[4] = (byte)(buttons >> 8);
         b[5] = (byte)(buttons >> 16);
         b[7] = b[10] = 8;
-        b[8] = b[11] = 128;
+        b[8] = b[11] = 127;
         return b;
     }
 
@@ -139,7 +139,7 @@ class Tests
             Assert(ReportParser.TryParse(Frame(1u<<bits[i]),64,out var s), "parse");
             var r = Mapper.Map(s,o);
             Assert(r.wButtons == expected[i] && r.bLeftTrigger == (i == 10 ? 255 : 0)
-                && r.bRightTrigger == (i == 11 ? 255 : 0), "candidate "+i);
+                && r.bRightTrigger == (i == 11 ? 255 : 0), "PG-SW056 key "+i);
         }
         b = Frame();
         b[6] = 0xbc; b[7] = 0x3a; b[8] = 0x12;
@@ -150,6 +150,29 @@ class Tests
         o.Deadzone = 0;
         ReportParser.TryParse(Frame(),64,out var idle);
         Assert(Mapper.Map(idle,o).Equals(default(XUSB_REPORT)), "center");
+        var stick = Frame();
+        stick[8] = stick[11] = 255;
+        ReportParser.TryParse(stick,64,out var up);
+        var result = Mapper.Map(up,o);
+        Assert(result.sThumbLY == 32767 && result.sThumbRY == 32767, "raw 4080 is up");
+        o.InvertY = true;
+        Assert(Mapper.Map(up,o).sThumbLY == -32767, "explicit inversion");
+        o.InvertY = false;
+        stick[8] = stick[11] = 0;
+        ReportParser.TryParse(stick,64,out var down);
+        result = Mapper.Map(down,o);
+        Assert(result.sThumbLY < -32000 && result.sThumbRY < -32000, "raw 0 is down");
+        var horizontal = Frame();
+        horizontal[6] = horizontal[9] = 240;
+        horizontal[7] = horizontal[10] = 15;
+        ReportParser.TryParse(horizontal,64,out var right);
+        foreach (double dz in new[]{0.0, .08})
+        {
+            o.Deadzone = dz;
+            result = Mapper.Map(right,o);
+            Assert(result.sThumbLX > 32000 && result.sThumbRX > 32000 &&
+                result.sThumbLY == 0 && result.sThumbRY == 0, "horizontal did not move Y");
+        }
         o.Bind(0,3);
         o.Map[0] = 1;
         string path = "out/test.ini";
@@ -219,7 +242,11 @@ class Tests
     static void Replay(string path)
     {
         var options=new MappingOptions();
-        int valid=0, rejected=0, edges=0;
+        int valid=0, rejected=0, edges=0, neutral=0, chord=0;
+        int up=0, down=0;
+        // Independent expectations for the PG-SW056 default profile.
+        int[] masks = {0x4000,0x8000,0x1000,0x2000,0,0,0x200,0,
+            0x20,0x10,0x80,0x40,0x400,0,0,0,2,1,8,4,0,0,0x100,0};
         uint before=0;
         long last=-1;
         foreach (var line in File.ReadLines(path).Skip(1))
@@ -238,6 +265,27 @@ class Tests
                 continue;
             }
             var r=Mapper.Map(s,options);
+            int buttons=data[3] | data[4]<<8 | data[5]<<16, expected=0;
+            for(int i=0;i<masks.Length;i++) if ((buttons & (1<<i))!=0) expected |= masks[i];
+            Assert(r.wButtons==expected && r.bLeftTrigger==((data[5]&128)!=0?255:0)
+                && r.bRightTrigger==((data[3]&128)!=0?255:0), "button mismatch at "+t);
+            if ((buttons&15)==15) chord++;
+            void CheckAxis(int raw,int center,short value)
+            {
+                if (raw==center) Assert(value==0,"unexpected deflection at "+t);
+                if (Math.Abs(raw-center)>170) Assert(Math.Sign(raw-center)==Math.Sign(value),"axis direction at "+t);
+            }
+            CheckAxis(s.LX,2048,r.sThumbLX);
+            CheckAxis(s.LY,2032,r.sThumbLY);
+            CheckAxis(s.RX,2048,r.sThumbRX);
+            CheckAxis(s.RY,2032,r.sThumbRY);
+            if (r.sThumbLY>0 || r.sThumbRY>0) up++;
+            if (r.sThumbLY<0 || r.sThumbRY<0) down++;
+            if (buttons==0 && s.LX==2048 && s.RX==2048 && s.LY==2032 && s.RY==2032)
+            {
+                Assert(r.Equals(default(XUSB_REPORT)), "not neutral at "+t);
+                neutral++;
+            }
             if (s.Buttons!=before)
             {
                 Console.WriteLine("{0} us {1} HID={2:X6} Xbox={3:X4} LT={4} RT={5}",t,columns[1],s.Buttons,r.wButtons,r.bLeftTrigger,r.bRightTrigger);
@@ -247,7 +295,7 @@ class Tests
             valid++;
         }
         Assert(valid>0,"empty capture");
-        Console.WriteLine($"Replay inputs={valid} non-input={rejected} button changes={edges}");
+        Console.WriteLine($"Replay inputs={valid} non-input={rejected} button changes={edges} four-held={chord} idle={neutral} Y+={up} Y-={down}");
     }
 
     static void UiLive()

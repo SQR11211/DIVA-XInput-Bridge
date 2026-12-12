@@ -32,7 +32,7 @@ namespace XInputBridge
 
     public class MappingOptions
     {
-        public bool InvertY = true, SwapSticks, SliderToRightStick = true, TriggerFromZLZR = true;
+        public bool InvertY = false, SwapSticks, SliderToRightStick = true, TriggerFromZLZR = true;
         public double Deadzone = .08;
         public bool Auto = true, Reconnect = true, Tray = true, English;
         public int Mode; // operator annotation only
@@ -41,7 +41,7 @@ namespace XInputBridge
         internal static string PhysicalLabel(int i) =>
             i < FaceLegends.Length ? FaceLegends[i] + "  (" + Keys[i] + ")" : Keys[i];
         public static readonly string[] Targets = "Off A B X Y ↑ ↓ ← → LB RB LT RT Back Start LS RS Guide".Split();
-        // Switch 0x30 protocol candidates, indexed by physical label. Not a board measurement.
+        // PG-SW056 0x30, checked by isolated press and release in both modes (2026-12-12).
         public int[] Bits = {1,0,2,3,17,16,19,18,22,6,23,7,8,9,11,10,12,13};
         public int[] Map = {4,3,1,2,5,6,7,8,9,10,11,12,13,14,15,16,17,0};
 

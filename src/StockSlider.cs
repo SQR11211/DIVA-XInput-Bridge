@@ -12,6 +12,9 @@ namespace XInputBridge
 {
     public static class StockSlider
     {
+        // PG-SW056 rest values from the guided capture. X and Y have different centres.
+        internal const int CenterX = 2048, CenterY = 2032;
+
         public static void Apply(SwitchProState s, MappingOptions o, ref XUSB_REPORT r)
         {
             double lx, ly, rx, ry;
@@ -38,9 +41,8 @@ namespace XInputBridge
 
         private static void Stick(int rawX, int rawY, MappingOptions o, out double x, out double y)
         {
-            const double center = 2048.0;
-            x = (rawX - center) / center;
-            y = (rawY - center) / center;
+            x = (rawX - CenterX) / 2048.0;
+            y = (rawY - CenterY) / 2048.0;
             if (o.InvertY) y = -y;
 
             double mag = Math.Sqrt(x * x + y * y);

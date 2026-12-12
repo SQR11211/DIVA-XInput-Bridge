@@ -368,8 +368,8 @@ namespace XInputBridge
         {
             var standard=new MappingOptions();
             bool custom=!standard.Map.SequenceEqual(o.Map) || !standard.Bits.SequenceEqual(o.Bits);
-            Line((custom?T("自訂","Custom"):T("預設","Default"))+T("   /   位元待實機驗證。選擇辨識後，單獨按下並放開該鍵。",
-                "   /   Provisional bits. Choose Learn, press one key and release."),42);
+            Line((custom?T("自訂","Custom"):T("預設","Default"))+T("   /   如需更改來源，選擇辨識後，單獨按下並放開該鍵。",
+                "   /   To change a source, choose Learn, press one key and release."),42);
             Actions(ButtonOf(T("交換 ○ / ×","Swap ○ / ×"),()=>{
                 int a=o.Map[2]; o.Map[2]=o.Map[3]; o.Map[3]=a; Save(); Navigate(1);
             }),ButtonOf(T("還原預設","Reset keys"),()=>{o.Bits=standard.Bits;o.Map=standard.Map;Save();Navigate(1);}),
@@ -469,7 +469,7 @@ namespace XInputBridge
             var parsed=Value(T("解析結果","Parsed bits"));
             var sent=Value(T("虛擬按鍵","Virtual buttons"));
             var recent=Value(T("最近放開的單鍵","Last single release"));
-            Line(T("綠色代表按下，灰色代表放開。實體標籤需逐鍵辨識確認。","Green means pressed. Grey means released. Verify labels in Button layout."),42);
+            Line(T("綠色代表按下，灰色代表放開。按鍵名稱依目前配置顯示。","Green means pressed. Grey means released. Labels follow your profile."),42);
             var labels=new List<Label>();
             for (int i=0;i<18;i+=6)
             {
@@ -575,15 +575,15 @@ namespace XInputBridge
 
         void About()
         {
-            Section("DIVA XInput Bridge   /   v1.0.0-rc.2");
+            Section("DIVA XInput Bridge   /   v1.0.0-rc.3");
             Line(T("Project DIVA 專用 Windows x64 控制器轉譯工具。",
                 "Windows x64 controller bridge for Project DIVA."));
             Value(T("目標機型","Target model")).Text="iPega PG-SW056";
             Value(T("主機板","Board")).Text="BM-945(SW056)-V1.1";
             Value(T("執行環境","Runtime")).Text=".NET Framework 4.8   /   WinForms";
             Section(T("驗收版本","Release candidate"));
-            Line(T("按鍵來源與遊戲相容性仍待驗證。此版本供本機驗收。",
-                "Button sources and game support pending verification. Local testing only."),56);
+            Line(T("PG-SW056 按鍵已實測，遊戲相容性仍待驗證。",
+                "PG-SW056 buttons verified. Game compatibility testing pending."),56);
             Line(T("本程式與硬體及遊戲廠商無隸屬關係。第三方資訊請參閱隨附聲明。",
                 "Independent project. See bundled third-party notices."),54);
         }

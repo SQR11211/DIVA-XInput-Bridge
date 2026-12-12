@@ -23,14 +23,25 @@ internal sealed class Verify : Form
     public Verify()
     {
         Text="DIVA  /  實機逐鍵記錄   ·   僅讀取";
-        Font=new Font("Microsoft JhengHei UI",12);
-        title.Font=new Font(Font.FontFamily,18,FontStyle.Bold);
+        AutoScaleMode=AutoScaleMode.None;
+        float scale;
+        using (var g=CreateGraphics()) scale=g.DpiX/96f;
+        int D(int n) => (int)Math.Round(scale*n);
+        Font=new Font("Microsoft JhengHei UI",D(16),GraphicsUnit.Pixel);
+        title.Font=new Font(Font.FontFamily,D(23),FontStyle.Bold,GraphicsUnit.Pixel);
+        title.Height=D(86);
+        next.Height=D(52);
         BackColor=Color.FromArgb(23,29,37);
         ForeColor=Color.White;
         next.BackColor=Color.FromArgb(33,102,152);
         next.FlatStyle=FlatStyle.Flat;
-        ClientSize=new Size(630,250);
-        StartPosition=FormStartPosition.CenterScreen;
+        var area=Screen.PrimaryScreen.WorkingArea;
+        ClientSize=new Size(D(650),D(246));
+        MinimumSize=new Size(Math.Min(area.Width,D(545)),Math.Min(area.Height,D(274)));
+        StartPosition=FormStartPosition.Manual;
+        Size=new Size(Math.Min(Width,area.Width),Math.Min(Height,area.Height));
+        Location=new Point(area.Left+(area.Width-Width)/2,area.Top+(area.Height-Height)/2);
+        Shown+=(s,e)=>{ TopMost=true; Activate(); };
         Controls.Add(info); Controls.Add(title); Controls.Add(next);
         prefix=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"verify-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-");
         bridge=new Bridge(new MappingOptions(),HidTransport.Find,null);
@@ -40,6 +51,7 @@ internal sealed class Verify : Form
             if (!active)
             {
                 if (!snap.Input.Connected) return;
+                TopMost=false;
                 active=true; index=0; cycle=snap.Cycle; session=snap.Session;
                 bridge.Exchange(new Recording(Mode));
             }

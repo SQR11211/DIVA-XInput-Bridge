@@ -78,8 +78,8 @@ namespace XInputBridge
                 {
                     g.FillEllipse(well,x-35,78,70,70);
                     g.DrawEllipse(edge,x-35,78,70,70);
-                    float dx = input.Connected ? (a-2048)/146f : 0;
-                    float dy = input.Connected ? (b-2032)/146f : 0;
+                    float dx = input.Connected ? (a-StockSlider.CenterX)/146f : 0;
+                    float dy = input.Connected ? (StockSlider.CenterY-b)/146f : 0;
                     g.FillEllipse(On(index)?accent:body,x-20+dx,93+dy,40,40);
                     g.DrawEllipse(edge,x-20+dx,93+dy,40,40);
                     g.DrawString(index==14?"L":"R",small,On(index)?well:ink,x+dx,113+dy,format);
@@ -123,7 +123,7 @@ namespace XInputBridge
                 {
                     int x=190+i*266;
                     g.DrawLine(edge,x,170,x,208);
-                    int offset=((i==0 ? input.LX : input.RX)-2048)*128/2048;
+                    int offset=((i==0 ? input.LX : input.RX)-StockSlider.CenterX)*128/2048;
                     if (input.Connected && offset!=0)
                         g.FillRectangle(accent,x+Math.Min(0,offset),181,Math.Abs(offset),16);
                 }
