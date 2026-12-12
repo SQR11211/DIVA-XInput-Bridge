@@ -1,6 +1,6 @@
 ﻿# DIVA XInput Bridge
 
-**v1.0.0** · [Windows x64 Portable](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/download/v1.0.0/DIVA-XInput-Bridge-v1.0.0-win-x64.zip) · [Source ZIP](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/download/v1.0.0/DIVA-XInput-Bridge-v1.0.0-source.zip) · [SHA-256](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.0.0) · [GPL-3.0-or-later](LICENSE)
+**v1.0.0** · [Windows x64 Portable](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/download/v1.0.0/DIVA-XInput-Bridge-v1.0.0-win-x64.zip) · [Source code (zip)](https://github.com/SQR11211/DIVA-XInput-Bridge/archive/refs/tags/v1.0.0.zip) · [SHA-256](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.0.0) · [GPL-3.0-or-later](LICENSE)
 
 | 語言 / 言語 / Language | iPega PG-SW056 → XInput |
 | --- | --- |
@@ -46,7 +46,7 @@ v1.0.0 提供繁體中文與英文介面，保留原廠滑條行為，不修改�
 
 使用 Visual Studio Build Tools，需 MSBuild、Roslyn C# 7.3 以上及 Windows .NET Framework 4.8。執行 build.cmd 產出 out 下的 x64 應用與離線測試，編譯器使用 deterministic 模式。相同工具鏈、參考組件與輸入檔案才能比較成品雜湊。
 
-在 Windows PowerShell 執行以下命令。使用與第三方聲明 SHA-256 相符的原生 DLL。編譯不需 DLL。可用 Python 3 執行 restore-client.py，從鎖定的 NuGet 套件取出符合 SHA-256 的 DLL 至 out 目錄。CI 核對 DLL、比較兩次 Portable 打包結果並產出對應原始碼及校驗檔。打包腳本重新建置及測試，依白名單建立固定時間戳 ZIP 與 SHA-256。
+在 Windows PowerShell 執行以下命令。使用與第三方聲明 SHA-256 相符的原生 DLL。編譯不需 DLL。可用 Python 3 執行 restore-client.py，從鎖定的 NuGet 套件取出符合 SHA-256 的 DLL 至 out 目錄。CI 核對 DLL、比較兩次 Portable 打包結果並上傳 Portable ZIP 及其校驗檔。打包腳本重新建置及測試，依白名單建立固定時間戳 ZIP 與 SHA-256。
 
 ~~~powershell
 .\build.cmd
@@ -56,7 +56,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Client .\
 python source-package.py
 ~~~
 
-對應原始碼包 `DIVA-XInput-Bridge-v1.0.0-source.zip` 含專案原始碼、測試、建置腳本及 third_party/ViGEmClient 下的原生 C++ 專案。直接使用原始碼包時，最後一步會讀取隨附的原生原始碼。從 Git 取得時，腳本會下載指定的上游版本並驗證檔案集合。專案打包使用 SHA-256 鎖定的原生 DLL。若自行編譯原生元件，可使用 Visual Studio 2019、Windows SDK 和隨附 ViGEmClient.sln 的 Release_DLL / x64 設定，版本標記步驟見上游 appveyor.yml。自行編譯的 DLL 可與自建主程式放在同一目錄測試，不會符合正式打包的二進位雜湊。
+GitHub 預設的 **Source code (zip)** 內含專案原始碼、測試與建置腳本。[ViGEmClient 原生原始碼及建置檔](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) 可另行下載。最後一步會下載並核對上游原始碼，供本機封裝使用。專案打包使用 SHA-256 鎖定的原生 DLL。若自行編譯原生元件，可使用 Visual Studio 2019、Windows SDK 和上游 ViGEmClient.sln 的 Release_DLL / x64 設定，版本標記步驟見上游 appveyor.yml。自行編譯的 DLL 可與自建主程式放在同一目錄測試，不會符合正式打包的二進位雜湊。
 
 ### 授權與來源
 
@@ -104,7 +104,7 @@ DIVA XInput Bridge は、iPega PG-SW056 の USB 入力を仮想 Xbox 360 コン�
 
 ### ライセンスとソース
 
-本プロジェクトは GNU GPL バージョン 3 またはそれ以降のバージョン（GPL-3.0-or-later）で配布し、無保証です。リリースに添付した `DIVA-XInput-Bridge-v1.0.0-source.zip` にソース、テスト、ビルドスクリプト、ViGEmClient のネイティブプロジェクトを収録しています。ViGEmClient は MIT、別途導入する ViGEmBus は BSD-3-Clause のままです。
+本プロジェクトは GNU GPL バージョン 3 またはそれ以降のバージョン（GPL-3.0-or-later）で配布し、無保証です。GitHub の「Source code (zip)」に本体のソース、テスト、ビルドスクリプトが含まれます。[ViGEmClient のソースとビルドファイル](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) は別途ダウンロードできます。ViGEmClient は MIT、別途導入する ViGEmBus は BSD-3-Clause のままです。
 
 ### ソースからのビルド
 
@@ -154,7 +154,7 @@ DIVA XInput Bridge translates USB input from the iPega PG-SW056 into a virtual X
 
 ### License and source
 
-The project is distributed under GNU GPL version 3 or any later version (GPL-3.0-or-later), without warranty. Download the attached `DIVA-XInput-Bridge-v1.0.0-source.zip` for source, tests, build scripts and the native ViGEmClient project. ViGEmClient retains its MIT license. The separately installed ViGEmBus retains BSD-3-Clause.
+The project is distributed under GNU GPL version 3 or any later version (GPL-3.0-or-later), without warranty. Download GitHub’s **Source code (zip)** for the project source, tests and build scripts. Download the [ViGEmClient source and build files](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) separately. ViGEmClient retains its MIT license. The separately installed ViGEmBus retains BSD-3-Clause.
 
 ### Build from source
 

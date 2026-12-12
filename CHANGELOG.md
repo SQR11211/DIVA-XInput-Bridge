@@ -12,7 +12,7 @@
 - 支援 18 顆實體按鍵的辨識與自訂、○／× 交換、雙軸顯示、輸入測試、設定匯入匯出、系統匣和診斷日誌。
 - 斷線時清除輸出並移除虛擬手把，限制恢復次數。實測按住大鍵及雙扳機斷線後未持續卡鍵。
 - 已實測 Mega Mix+ 遊玩與 S0 待命喚醒。初次掛載可能出現軸偏移，重插仍可能瞬間右偏。操作方式及未驗證環境見 README。
-- 自有程式採 GPL-3.0-or-later，保留第三方授權。提供 Windows x64 Portable、對應原始碼及 SHA-256 校驗檔。
+- 自有程式採 GPL-3.0-or-later，保留第三方授權。提供 Windows x64 Portable 和 SHA-256 校驗檔，原始碼使用 GitHub 預設下載。
 
 <a id="changes-ja"></a>
 
@@ -22,7 +22,7 @@
 - 18 ボタンの識別と変更、○／× の入れ替え、両軸の表示、入力テスト、設定の入出力、通知領域、診断に対応します。
 - 切断時に出力を解除し、再接続回数を制限します。ボタンと両トリガーを押したまま切断した際、入力は残りませんでした。
 - Mega Mix+ と S0 待機復帰を実機で確認しました。接続直後の軸ずれと再接続時の一瞬の右振れについては [README](README.md#ja) を参照してください。
-- GPL-3.0-or-later を採用し、第三者のライセンスを維持しています。ポータブル版、対応するソースと SHA-256 を配布します。
+- GPL-3.0-or-later を採用し、第三者のライセンスを維持しています。ポータブル版と SHA-256 を配布します。ソースは GitHub の標準アーカイブから取得できます。
 
 <a id="changes-en"></a>
 
@@ -32,4 +32,4 @@
 - Includes identification and remapping for 18 buttons, ○/× swap, dual-axis display, input tests, profile import and export, system tray support and diagnostics.
 - Disconnects clear output and remove the virtual controller. Recovery attempts are limited. In testing, no button or trigger stayed pressed after unplugging.
 - Tested Mega Mix+ and S0 standby recovery on one device. See the [README](README.md#en) for known axis offsets on startup and brief rightward movement on reconnect.
-- GPL-3.0-or-later for the project, with original third-party licenses retained. Portable and corresponding source archives include separate SHA-256 files.
+- GPL-3.0-or-later for the project, with original third-party licenses retained. The Portable ZIP includes a separate SHA-256 file. Use GitHub’s source archive for the project code.

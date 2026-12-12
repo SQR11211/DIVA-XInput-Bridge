@@ -7,8 +7,8 @@ Copyright (c) 2017-2019 Nefarius Software Solutions e.U. and Contributors
 DLL metadata: Copyright (C) 2017-2020 Nefarius Software Solutions e.U.
 SHA-256 00303f99e1968d523fbd08a7c691d60d145b7335059ec593947841d124c10875
 Only the native DLL is extracted from Nefarius.ViGEm.Client 1.21.256.
-The managed wrapper is not shipped. The companion source archive contains
-the native project under third_party/ViGEmClient, under its original license.
+The managed wrapper is not shipped. Native source and build files (MIT):
+https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip
 
 MIT License
 
