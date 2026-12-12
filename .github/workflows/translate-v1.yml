@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: RELEASE_NOTES.md
           sparse-checkout-cone-mode: false
-      - name: Update only the public release notes
+      - name: Link the trilingual guide from the release notes
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

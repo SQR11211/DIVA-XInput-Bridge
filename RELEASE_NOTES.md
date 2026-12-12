@@ -28,9 +28,9 @@ v1.0.0 的程式介面支援繁體中文、英文。以下提供中、日、英�
 ## Known Issues 與相容性
 
 - 新建虛擬手把時，Windows 可能讀到非零軸值，直到第一次真實輸入。USB 重插另有短暫雙軸右偏，RC6 兩次分別觀察到約 9 ms 和 18 ms，均自行回中。請在遊戲外完成重連及按放。若持續偏移或卡鍵，請停止轉譯並回報。
-- 實測限一台 PG-SW056、BM-945(SW056)-V1.1、Windows 11 x64 組建 26300.10251 與 ViGEmBus 1.21.442.0。RC6 通過 Mega Mix+ 遊玩、S0 待命與按住大鍵和雙扳機時的斷線清除。Steam Input 為預設或未知。v1.0.0 沿用此轉譯核心。
+- 實測限一台 PG-SW056、BM-945(SW056)-V1.1、Windows 11 x64 組建 26300.10251 與 ViGEmBus 1.21.442.0。RC6 通過 Mega Mix+ 遊玩、S0 待命與按住大鍵和雙扳機時的斷線清除。Steam Input 為預設或未知。
 - 其他硬體批次、韌體、Windows 10 與其他 Windows 11 組建、ARM64、乾淨系統安裝、S3／休眠、數小時連續運行、切換 Steam Input、跨螢幕及其他遊戲未完整驗證。UI 部分操作仍可能卡頓，未保證 60 FPS。
-- [使用說明](https://github.com/SQR11211/DIVA-XInput-Bridge/blob/v1.0.0/README.md) · [驗收紀錄](https://github.com/SQR11211/DIVA-XInput-Bridge/blob/v1.0.0/STATUS.md) · [回報問題](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose)。上傳日誌前請檢查私人資訊。
+- [使用說明](https://github.com/SQR11211/DIVA-XInput-Bridge/blob/release/v1.0.0/README.md) · [回報問題](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose)。上傳日誌前請檢查私人資訊。
 
 ## 授權與對應原始碼
 
@@ -62,7 +62,7 @@ DIVA XInput Bridge は、iPega PG-SW056 の USB 入力を仮想 Xbox 360 コン�
 
 - 仮想コントローラー作成直後は、実際にボタンを押すまで軸がずれる場合があります。USB 再接続時にも左右の軸が一瞬右に振れた例があります（RC6 の 2 回で約 9 ms、18 ms）。ゲーム外で接続し直し、大ボタンを押して離してください。ずれが続く場合は変換を停止してください。
 - メニューが二重に動く場合は、他の変換ソフトを終了し、ゲームごとの Steam Input を無効にしてみてください。
-- 検証したのは PG-SW056 1 台（BM-945(SW056)-V1.1）、Windows 11 x64 ビルド 26300.10251、ViGEmBus 1.21.442.0 です。RC6 でゲーム操作、S0 待機からの復帰、ボタンと両トリガーを押したままの切断を確認しました。Steam Input は既定または不明です。v1.0.0 も同じ変換処理を使用します。
+- 検証したのは PG-SW056 1 台（BM-945(SW056)-V1.1）、Windows 11 x64 ビルド 26300.10251、ViGEmBus 1.21.442.0 です。RC6 でゲーム操作、S0 待機からの復帰、ボタンと両トリガーを押したままの切断を確認しました。Steam Input は既定または不明です。
 - 他の基板・ファームウェア、別の Windows ビルド、Windows 10、ARM64、S3／休止状態、ドライバーの新規導入、長時間運転、複数画面、他のゲームは未検証です。画面更新は常時 60 FPS を保証しません。
 - [不具合・互換性・機能・性能の報告](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) を歓迎します。ログから個人情報を取り除いてください。ファームウェアの添付はお控えください。
 
@@ -94,7 +94,7 @@ DIVA XInput Bridge translates USB input from the iPega PG-SW056 into a virtual X
 
 - Windows may report off-center axes until the first real input after a virtual controller is created. Two RC6 USB reconnect tests also showed a brief rightward movement on both axes, approximately 9 ms and 18 ms. Reconnect outside the game, wait for initialization and press and release a large button. Stop translation if the offset persists.
 - If menu selections move twice, close other input translators and try disabling Steam Input for this game.
-- Testing covered one PG-SW056 (BM-945(SW056)-V1.1), Windows 11 x64 build 26300.10251 and ViGEmBus 1.21.442.0. RC6 passed Mega Mix+ gameplay, S0 standby recovery and unplugging while holding a button and both triggers. Steam Input was at its default or unknown. v1.0.0 retains the RC6 translation code.
+- Testing covered one PG-SW056 (BM-945(SW056)-V1.1), Windows 11 x64 build 26300.10251 and ViGEmBus 1.21.442.0. RC6 passed Mega Mix+ gameplay, S0 standby recovery and unplugging while holding a button and both triggers. Steam Input was at its default or unknown.
 - Other boards, firmware revisions, Windows builds, Windows 10, ARM64, clean driver installation, S3 sleep, hibernation, extended sessions, multiple displays and other games remain unverified. The UI does not guarantee a steady 60 FPS.
 - Use the [issue forms](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) for bugs, compatibility, feature requests and performance reports. Remove personal details from logs and do not attach firmware.
 
