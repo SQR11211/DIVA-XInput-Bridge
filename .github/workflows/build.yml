@@ -5,18 +5,27 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Build with Roslyn and run offline regression
+      - name: Build and run offline regression
         shell: powershell
         run: .\build.cmd
+      - name: Verify native client from pinned NuGet package
+        run: python restore-client.py
+      - name: Build portable twice and compare
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\package.ps1 -Client .\out\ViGEmClient.dll
+          $file = (Get-Item .\out\DIVA-*-win-x64.zip).FullName
+          $first = (Get-FileHash -LiteralPath $file).Hash
+          .\package.ps1 -Client .\out\ViGEmClient.dll
+          if ((Get-FileHash -LiteralPath $file).Hash -ne $first) { throw 'ZIP hash mismatch' }
       - uses: actions/upload-artifact@v4
         with:
-          name: DIVA-x64-build-without-native-client
+          name: DIVA-Windows-x64-Portable
           path: |
-            out/XInputBridge.exe
-            README.md
-            LICENSE
-            THIRD_PARTY_NOTICES.txt
-            CHANGELOG.md
+            out/DIVA-*-win-x64.zip
+            out/DIVA-*-win-x64.zip.sha256
           if-no-files-found: error
