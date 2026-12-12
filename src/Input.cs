@@ -36,7 +36,10 @@ namespace XInputBridge
         public double Deadzone = .08;
         public bool Auto = true, Reconnect = true, Tray = true, English;
         public int Mode; // operator annotation only
+        internal static readonly string[] FaceLegends = {"X","Y","B","A"};
         public static readonly string[] Keys = "△ □ × ○ ↑ ↓ ← → L R ZL ZR − + L3 R3 Home Capture".Split();
+        internal static string PhysicalLabel(int i) =>
+            i < FaceLegends.Length ? FaceLegends[i] + "  (" + Keys[i] + ")" : Keys[i];
         public static readonly string[] Targets = "Off A B X Y ↑ ↓ ← → LB RB LT RT Back Start LS RS Guide".Split();
         // Switch 0x30 protocol candidates, indexed by physical label. Not a board measurement.
         public int[] Bits = {1,0,2,3,17,16,19,18,22,6,23,7,8,9,11,10,12,13};

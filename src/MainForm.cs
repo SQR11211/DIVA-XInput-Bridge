@@ -385,7 +385,7 @@ namespace XInputBridge
             for(int i=0;i<o.Bits.Length;i++)
             {
                 int k=i;
-                var name=LabelOf(MappingOptions.Keys[k],Ink,emphasis);
+                var name=LabelOf(MappingOptions.PhysicalLabel(k),Ink,emphasis);
                 keys.Add(name);
                 var detect=ButtonOf(T("辨識","Learn"),()=>{
                     var snap=bridge.Read();
@@ -409,19 +409,19 @@ namespace XInputBridge
                     if (prompt.ForeColor==Blue) prompt.Text=s.Usb ? T("選擇要辨識的按鍵","Select a key to learn") : T("請先連接控制器","Connect the controller first");
                     return;
                 }
-                prompt.Text=T("請按下並放開  ","Press and release  ")+MappingOptions.Keys[learning];
+                prompt.Text=T("請按下並放開  ","Press and release  ")+MappingOptions.PhysicalLabel(learning);
                 if (s.Cycle==cycle) return;
                 int index=learning;
                 learning=-1;
                 int old=Array.IndexOf(o.Bits,s.Released);
-                string message=MappingOptions.Keys[index]+"  ←  "+Bit(s.Released);
-                if (old>=0 && old!=index) message+=T("   交換來源  ","   Swap with  ")+MappingOptions.Keys[old];
+                string message=MappingOptions.PhysicalLabel(index)+"  ←  "+Bit(s.Released);
+                if (old>=0 && old!=index) message+=T("   交換來源  ","   Swap with  ")+MappingOptions.PhysicalLabel(old);
                 BeginInvoke(new Action(()=>{
                     if (selection!=1 || quitting) return;
                     if (MessageBox.Show(this,message,Text,MessageBoxButtons.OKCancel)==DialogResult.OK)
                     {
                         o.Bind(index,s.Released);
-                        bridge.Note(Modes[o.Mode]+"  "+MappingOptions.Keys[index]+"  0x30 "+Bit(s.Released)+"  0→1→0");
+                        bridge.Note(Modes[o.Mode]+"  "+MappingOptions.PhysicalLabel(index)+"  0x30 "+Bit(s.Released)+"  0→1→0");
                         Save();
                     }
                     Navigate(1);
@@ -473,7 +473,7 @@ namespace XInputBridge
             var labels=new List<Label>();
             for (int i=0;i<18;i+=6)
             {
-                var cells=MappingOptions.Keys.Skip(i).Take(6).Select(k=>LabelOf(k,Muted,emphasis)).ToArray();
+                var cells=Enumerable.Range(i,6).Select(k=>LabelOf(MappingOptions.PhysicalLabel(k),Muted,emphasis)).ToArray();
                 labels.AddRange(cells);
                 Band(38,Row,new[]{16,16,16,16,16},cells);
             }
@@ -484,7 +484,7 @@ namespace XInputBridge
                     return str==""?T("全部放開","Released"):str;
                 }
                 for(int i=0;i<labels.Count;i++) labels[i].ForeColor=s.Input.Held(o.Bits[i])?Live:Muted;
-                pressed.Text=s.Input.Connected?Show(MappingOptions.Keys.Where((k,i)=>s.Input.Held(o.Bits[i]))):"—";
+                pressed.Text=s.Input.Connected?Show(Enumerable.Range(0,o.Bits.Length).Where(i=>s.Input.Held(o.Bits[i])).Select(MappingOptions.PhysicalLabel)):"—";
                 parsed.Text=s.Input.Connected?Show(Enumerable.Range(0,24).Where(s.Input.Held).Select(Bit)):"—";
                 sent.Text=s.Target?Show(MappingOptions.Targets.Where((k,i)=>Mapper.Active(s.Output,i))):"—";
                 recent.Text=s.Cycle==0?"—":Bit(s.Released)+"   ·   #"+s.Cycle;
@@ -575,7 +575,7 @@ namespace XInputBridge
 
         void About()
         {
-            Section("DIVA XInput Bridge   /   v1.0.0-rc.1");
+            Section("DIVA XInput Bridge   /   v1.0.0-rc.2");
             Line(T("Project DIVA 專用 Windows x64 控制器轉譯工具。",
                 "Windows x64 controller bridge for Project DIVA."));
             Value(T("目標機型","Target model")).Text="iPega PG-SW056";

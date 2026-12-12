@@ -18,7 +18,7 @@ internal sealed class Verify : Form
     bool active;
     string[] tasks = {"左搖桿上下左右，再放開","右搖桿上下左右，再放開","滑條左右各滑一次，再放開","四鍵快速連打，同按並長按 5 秒，再放開"};
     string Mode => mode==0?"NORMAL":"ARCADE";
-    string Key => index<MappingOptions.Keys.Length?MappingOptions.Keys[index]:tasks[index-MappingOptions.Keys.Length];
+    string Key => index<MappingOptions.Keys.Length?MappingOptions.PhysicalLabel(index):tasks[index-MappingOptions.Keys.Length];
 
     public Verify()
     {
@@ -99,7 +99,7 @@ internal sealed class Verify : Form
         bool key=index<MappingOptions.Keys.Length;
         title.Text=Mode+"  /  "+(key?"按下並放開  ":"")+Key;
         info.Text=$"第 {index+1} / 22 項     ·     {bridge.Recorded} / 15000 筆\n"+
-            (key?"僅按一鍵，放開後自動前進。大鍵由左至右為 △ □ × ○。":"完成操作後按下方按鈕。");
+            (key?"僅按一鍵，放開後自動前進。大鍵由左至右為 X、Y、B、A。":"完成操作後按下方按鈕。");
         next.Text=key?"略過此鍵":"完成，下一項";
         if (s.Cycle!=cycle && key)
             Advance(s.Cycle==cycle+1 ? $"0x30 B{3+s.Released/8}.{s.Released%8} 0-1-0" : "ambiguous");
