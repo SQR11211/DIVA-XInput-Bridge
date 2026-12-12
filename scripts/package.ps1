@@ -8,9 +8,9 @@
 # This program comes WITHOUT ANY WARRANTY. See LICENSE or
 # <https://www.gnu.org/licenses/> for details.
 
-param([string]$Client = "$PSScriptRoot\out\ViGEmClient.dll")
+param([string]$Client = "$PSScriptRoot\..\out\ViGEmClient.dll")
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Split-Path -Parent $PSScriptRoot)
 function Get-BridgeHash([string]$Path) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
@@ -26,7 +26,7 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $version = (Get-Item out\XInputBridge.exe).VersionInfo.ProductVersion
 $archive = "DIVA-XInput-Bridge-v$version-win-x64.zip"
-$dest = Join-Path "$PSScriptRoot\out" $archive
+$dest = Join-Path "$PSScriptRoot\..\out" $archive
 $source = @('out\XInputBridge.exe', $Client, 'README.md','LICENSE','THIRD_PARTY_NOTICES.txt','CHANGELOG.md')
 $stream = [IO.File]::Open($dest,[IO.FileMode]::Create)
 try {

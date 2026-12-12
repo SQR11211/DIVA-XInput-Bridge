@@ -20,20 +20,24 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and run offline regression
         shell: powershell
-        run: .\build.cmd
+        run: .\scripts\build.ps1
       - name: Verify native client from pinned NuGet package
-        run: python restore-client.py
+        run: python scripts/restore-client.py
       - name: Build portable twice and compare
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          .\package.ps1 -Client .\out\ViGEmClient.dll
+          .\scripts\package.ps1 -Client .\out\ViGEmClient.dll
           $file = (Get-Item .\out\DIVA-*-win-x64.zip).FullName
           $first = (Get-FileHash -LiteralPath $file).Hash
-          .\package.ps1 -Client .\out\ViGEmClient.dll
+          .\scripts\package.ps1 -Client .\out\ViGEmClient.dll
           if ((Get-FileHash -LiteralPath $file).Hash -ne $first) { throw 'ZIP hash mismatch' }
-      - name: Prepare corresponding source and verify both archives
-        run: python source-package.py
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($file)
+          try {
+            $expected = @('XInputBridge.exe','ViGEmClient.dll','LICENSE','README.md','CHANGELOG.md','THIRD_PARTY_NOTICES.txt')
+            if (Compare-Object $expected $zip.Entries.FullName -CaseSensitive) { throw 'Unexpected portable contents' }
+          } finally { $zip.Dispose() }
       - name: Check GitHub license detection
         if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         shell: powershell

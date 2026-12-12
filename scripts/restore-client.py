@@ -19,7 +19,7 @@ from zipfile import ZipFile
 PACKAGE = ("https://api.nuget.org/v3-flatcontainer/nefarius.vigem.client/"
            "1.21.256/nefarius.vigem.client.1.21.256.nupkg")
 EXPECTED = "00303f99e1968d523fbd08a7c691d60d145b7335059ec593947841d124c10875"
-DEST = Path(__file__).resolve().parent / "out" / "ViGEmClient.dll"
+DEST = Path(__file__).resolve().parents[1] / "out" / "ViGEmClient.dll"
 
 
 def extract(package):

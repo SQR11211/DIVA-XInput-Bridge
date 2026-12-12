@@ -44,19 +44,18 @@ v1.0.0 提供繁體中文與英文介面，保留原廠滑條行為，不修改�
 
 ### 建置與驗證
 
-使用 Visual Studio Build Tools，需 MSBuild、Roslyn C# 7.3 以上及 Windows .NET Framework 4.8。執行 build.cmd 產出 out 下的 x64 應用與離線測試，編譯器使用 deterministic 模式。相同工具鏈、參考組件與輸入檔案才能比較成品雜湊。
+使用 Visual Studio Build Tools，需 MSBuild、Roslyn C# 7.3 以上及 Windows .NET Framework 4.8。執行 `scripts/build.ps1` 產出 out 下的 x64 應用與離線測試，編譯器使用 deterministic 模式。相同工具鏈、參考組件與輸入檔案才能比較成品雜湊。
 
-在 Windows PowerShell 執行以下命令。使用與第三方聲明 SHA-256 相符的原生 DLL。編譯不需 DLL。可用 Python 3 執行 restore-client.py，從鎖定的 NuGet 套件取出符合 SHA-256 的 DLL 至 out 目錄。CI 核對 DLL、比較兩次 Portable 打包結果並上傳 Portable ZIP 及其校驗檔。打包腳本重新建置及測試，依白名單建立固定時間戳 ZIP 與 SHA-256。
+以下命令適用於目前分支。若使用 v1.0.0 標籤的 ZIP，請依壓縮檔內的 README 建置。逐鍵驗收可於建置後執行 `out\Tests.exe --verify`。使用與第三方聲明 SHA-256 相符的原生 DLL。編譯不需 DLL。可用 Python 3 執行 scripts/restore-client.py，從鎖定的 NuGet 套件取出符合 SHA-256 的 DLL 至 out 目錄。CI 核對 DLL、比較兩次 Portable 打包結果並上傳 Portable ZIP 及其校驗檔。打包腳本重新建置及測試，依白名單建立固定時間戳 ZIP 與 SHA-256。
 
 ~~~powershell
-.\build.cmd
-python restore-client.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
+python scripts/restore-client.py
 .\out\Tests.exe --ui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Client .\out\ViGEmClient.dll
-python source-package.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 ~~~
 
-GitHub 預設的 **Source code (zip)** 內含專案原始碼、測試與建置腳本。[ViGEmClient 原生原始碼及建置檔](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) 可另行下載。最後一步會下載並核對上游原始碼，供本機封裝使用。專案打包使用 SHA-256 鎖定的原生 DLL。若自行編譯原生元件，可使用 Visual Studio 2019、Windows SDK 和上游 ViGEmClient.sln 的 Release_DLL / x64 設定，版本標記步驟見上游 appveyor.yml。自行編譯的 DLL 可與自建主程式放在同一目錄測試，不會符合正式打包的二進位雜湊。
+GitHub 預設的 **Source code (zip)** 內含專案原始碼、測試與建置腳本。[ViGEmClient 原生原始碼及建置檔](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) 可另行下載。專案打包使用 SHA-256 鎖定的原生 DLL。若自行編譯原生元件，可使用 Visual Studio 2019、Windows SDK 和上游 ViGEmClient.sln 的 Release_DLL / x64 設定，版本標記步驟見上游 appveyor.yml。自行編譯的 DLL 可與自建主程式放在同一目錄測試，不會符合正式打包的二進位雜湊。
 
 ### 授權與來源
 
@@ -108,14 +107,15 @@ DIVA XInput Bridge は、iPega PG-SW056 の USB 入力を仮想 Xbox 360 コン�
 
 ### ソースからのビルド
 
+以下は現行ブランチ用です。v1.0.0 の ZIP では同梱の README に従ってください。ボタンの確認には `out\Tests.exe --verify` を使用できます。
+
 Windows PowerShell、Visual Studio Build Tools（MSBuild、Roslyn C# 7.3 以上）、.NET Framework 4.8、Python 3 を使用します。ソースのルートで次のコマンドを実行してください。ビルド結果は `out` に保存されます。ドライバーはビルドには不要です。
 
 ~~~powershell
-.\build.cmd
-python restore-client.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
+python scripts/restore-client.py
 .\out\Tests.exe --ui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Client .\out\ViGEmClient.dll
-python source-package.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 ~~~
 
 USB 機器を使ったテストはゲームと変換ソフトを終了してから行ってください。診断データと設定ファイルは公開しないでください。
@@ -158,16 +158,17 @@ The project is distributed under GNU GPL version 3 or any later version (GPL-3.0
 
 ### Build from source
 
+These commands target the current branch. For the v1.0.0 tag archive, follow its bundled README. Run `out\Tests.exe --verify` after building for guided button checks.
+
 Use Windows PowerShell, Visual Studio Build Tools with MSBuild and Roslyn C# 7.3 or newer, .NET Framework 4.8 and Python 3. Run these commands from the source root. Output goes to `out`. No driver is needed for compilation or offline tests.
 
 ~~~powershell
-.\build.cmd
-python restore-client.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
+python scripts/restore-client.py
 .\out\Tests.exe --ui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Client .\out\ViGEmClient.dll
-python source-package.py
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 ~~~
 
-The restore script extracts only the reviewed x64 DLL and verifies its SHA-256. The source packaging script uses the bundled native source or fetches a pinned upstream revision and checks its contents. Close the game and other bridge instances before live tests. Keep captures and settings private.
+The restore script extracts only the reviewed x64 DLL and verifies its SHA-256. Close the game and other bridge instances before live tests. Keep captures and settings private.
 
 [LICENSE](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt) · [Changelog](CHANGELOG.md)

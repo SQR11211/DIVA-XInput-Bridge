@@ -9,7 +9,7 @@
 # <https://www.gnu.org/licenses/> for details.
 
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Split-Path -Parent $PSScriptRoot)
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
 $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
 $fx = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
