@@ -1,0 +1,10 @@
+﻿/out/
+/local/
+*.dll
+*.exe
+*.zip
+*.log
+*.ini
+*.csv
+*.png
+.vs/

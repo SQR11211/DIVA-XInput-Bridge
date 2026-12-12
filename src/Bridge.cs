@@ -1,0 +1,296 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+namespace XInputBridge
+{
+    enum Life { Disconnected, Connecting, Connected, Recovering, Error, ShuttingDown }
+
+    struct Snapshot
+    {
+        public Life Life;
+        public string Error;
+        public bool Target, Usb;
+        public SwitchProState Input;
+        public XUSB_REPORT Output;
+        public long Good, Bad, Cycle, Session;
+        public int Released, Length;
+        public double Hz, Milliseconds;
+    }
+
+    // A finite, opt-in recording. No strings, file IO or queue growth on the input path.
+    sealed class Recording
+    {
+        const int Capacity = 15000;
+        readonly byte[] bytes = new byte[64 * Capacity];
+        readonly long[] times = new long[Capacity];
+        readonly int[] sizes = new int[Capacity];
+        public readonly string Mode;
+        public int Count { get; private set; }
+        public bool Full => Count == Capacity;
+        public Recording(string mode) { Mode = mode; }
+        public void Add(byte[] b, int n, long t)
+        {
+            if (Full) return;
+            times[Count] = t;
+            sizes[Count] = n;
+            Buffer.BlockCopy(b, 0, bytes, Count * 64, n);
+            Count++;
+        }
+        public void Export(string file)
+        {
+            using (var w = new StreamWriter(file))
+            {
+                w.WriteLine("us,mode,length,hex");
+                for (int i = 0; i < Count; i++)
+                    w.WriteLine("{0},{1},{2},{3}", (long)((times[i]-times[0])*1e6/Stopwatch.Frequency),
+                        Mode, sizes[i], BitConverter.ToString(bytes, i*64, sizes[i]));
+            }
+        }
+    }
+
+    sealed class Bridge : IDisposable
+    {
+        readonly object sync = new object();
+        readonly ManualResetEvent change = new ManualResetEvent(false);
+        readonly Thread worker;
+        readonly Func<WaitHandle,IInput> find;
+        readonly Func<IOutput> create;
+        readonly Queue<string> events = new Queue<string>();
+        readonly byte[] latest = new byte[64];
+        volatile MappingOptions options;
+        Snapshot state;
+        Recording recording;
+        bool requested, sleeping, exit;
+        IOutput pad;
+        public bool Finished => !worker.IsAlive;
+
+        public Bridge(MappingOptions o, Func<WaitHandle,IInput> discover, Func<IOutput> backend)
+        {
+            options = o.Copy();
+            find = discover;
+            create = backend;
+            requested = o.Auto;
+            worker = new Thread(Run) { Name = "HID to XInput", IsBackground = true };
+            worker.Start();
+        }
+
+        public void Configure(MappingOptions o) => options = o.Copy();
+        public void Enable(bool value) { lock (sync) { requested = value; change.Set(); } }
+        public void Suspend(bool value) { lock (sync) { sleeping = value; change.Set(); } }
+        public void Shutdown() { lock (sync) { exit = true; change.Set(); } }
+        public void Arrived()
+        {
+            lock (sync)
+                if (requested && !sleeping && options.Reconnect && state.Life == Life.Disconnected)
+                    change.Set();
+        }
+
+        public Snapshot Read(byte[] raw = null)
+        {
+            lock (sync)
+            {
+                if (raw != null) Buffer.BlockCopy(latest, 0, raw, 0, state.Length);
+                return state;
+            }
+        }
+
+        public Recording Exchange(Recording next)
+        {
+            lock (sync) { var old = recording; recording = next; return old; }
+        }
+        public int Recorded { get { lock (sync) return recording?.Count ?? -1; } }
+        public string Log { get { lock (sync) return string.Join(Environment.NewLine, events); } }
+        public void Note(string text)
+        {
+            lock (sync)
+            {
+                if (events.Count == 250) events.Dequeue();
+                events.Enqueue(DateTime.Now.ToString("MM-dd HH:mm:ss.fff  ") + text);
+            }
+        }
+
+        void Transition(Life life, string error = null)
+        {
+            lock (sync)
+            {
+                state.Life = life;
+                state.Error = error;
+                Note(life + "  " + error);
+            }
+        }
+
+        void Detach()
+        {
+            var old = pad;
+            pad = null;
+            if (old == null) return;
+            try { old.Send(default); }
+            catch (Exception e) { Note("Neutral failed, removing target: " + e.Message); }
+            finally { old.Dispose(); }
+        }
+
+        void Run()
+        {
+            int failures = 0;
+            while (true)
+            {
+                bool active;
+                lock (sync)
+                {
+                    if (exit) { Transition(Life.ShuttingDown); return; }
+                    active = requested && !sleeping;
+                    if (change.WaitOne(0)) failures = 0;
+                    change.Reset();
+                    if (!active) Transition(Life.Disconnected);
+                }
+                if (!active) { change.WaitOne(); continue; }
+
+                string fault = null;
+                bool missing = false;
+                try
+                {
+                    Transition(Life.Connecting);
+                    using (var device = find(change))
+                    {
+                        missing = device == null;
+                        if (!missing)
+                        {
+                            try { Stream(device, ref failures); }
+                            finally
+                            {
+                                try { Detach(); }
+                                finally
+                                {
+                                    lock (sync)
+                                    {
+                                        state.Input = default;
+                                        state.Output = default;
+                                        state.Usb = state.Target = false;
+                                        state.Hz = state.Milliseconds = state.Length = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (change.WaitOne(0)) { continue; }
+                catch (Exception ex)
+                {
+                    fault = ex.GetType().Name + "  " + ex.Message;
+                    Note(fault);
+                }
+                if (change.WaitOne(0)) continue;
+                if (missing)
+                {
+                    Transition(Life.Disconnected);
+                    change.WaitOne(); // WM_DEVICECHANGE or explicit rescan
+                }
+                else if (options.Reconnect && ++failures <= 3)
+                {
+                    Transition(Life.Recovering, fault);
+                    change.WaitOne(150 << (failures - 1));
+                }
+                else
+                {
+                    Transition(Life.Error, fault);
+                    change.WaitOne();
+                }
+            }
+        }
+
+        void Stream(IInput device, ref int failures)
+        {
+            lock (sync) { state.Usb = true; state.Session++; }
+            string backendError = null;
+            if (create != null)
+            {
+                try
+                {
+                    pad = create();
+                    pad.Open();
+                }
+                catch (Exception e)
+                {
+                    backendError = "XInput  " + e.Message;
+                    Note(backendError);
+                    var partial = pad;
+                    pad = null;
+                    partial?.Dispose();
+                }
+            }
+            var packet = new byte[64];
+            long window = Stopwatch.GetTimestamp();
+            int count = 0, invalid = 0;
+            uint held = 0;
+            bool first = true, armed = false;
+            while (!change.WaitOne(0))
+            {
+                int n = device.Read(packet);
+                long start = Stopwatch.GetTimestamp();
+                if (change.WaitOne(0)) return;
+                bool valid = ReportParser.TryParse(packet, n, out var input);
+                var output = valid && pad != null ? Mapper.Map(input, options) : default;
+                pad?.Send(output);
+                double ms = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+
+                lock (sync)
+                {
+                    state.Target = pad != null;
+                    state.Length = n;
+                    Buffer.BlockCopy(packet, 0, latest, 0, n);
+                    recording?.Add(packet, n, start);
+                    state.Input = input;
+                    state.Output = output;
+                    state.Milliseconds = pad != null && valid ? ms : 0;
+                    if (!valid)
+                    {
+                        armed = false;
+                        held = 0;
+                        state.Bad++;
+                        if (++invalid == 1) Note("Rejected HID  length=" + n + " id=" + (n == 0 ? "-" : packet[0].ToString("X2")));
+                        if (invalid >= 8) throw new InvalidDataException("8 invalid HID reports");
+                        continue;
+                    }
+                    if (first)
+                    {
+                        Transition(backendError == null ? Life.Connected : Life.Error, backendError);
+                        first = false;
+                    }
+                    invalid = 0;
+                    state.Good++;
+                    count++;
+                    if (start - window >= Stopwatch.Frequency)
+                    {
+                        state.Hz = count * (double)Stopwatch.Frequency / (start - window);
+                        count = 0;
+                        window = start;
+                        failures = 0;
+                    }
+                    // Learn only a complete single-bit press between two idle frames.
+                    if (input.Buttons == 0)
+                    {
+                        if (armed && held != 0 && (held & (held - 1)) == 0)
+                        {
+                            state.Released = 0;
+                            while ((held >>= 1) != 0) state.Released++;
+                            state.Cycle++;
+                        }
+                        held = 0;
+                        armed = true;
+                    }
+                    else held |= input.Buttons;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            Shutdown();
+            if (!worker.Join(2500)) { Note("Worker did not exit in 2500 ms"); return; }
+            change.Dispose();
+        }
+    }
+}
