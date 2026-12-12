@@ -1,0 +1,31 @@
+# Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Update v1.0.0 release translations
+on:
+  push:
+    branches: ['release/v1.0.0']
+    paths: ['.github/workflows/translate-v1.yml']
+permissions:
+  contents: write
+jobs:
+  translate:
+    if: github.repository == 'SQR11211/DIVA-XInput-Bridge' && !github.event.repository.private
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: RELEASE_NOTES.md
+          sparse-checkout-cone-mode: false
+      - name: Update only the public release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = 'SQR11211/DIVA-XInput-Bridge'
+          $tag = gh api "repos/$repo/git/ref/tags/v1.0.0" --jq .object.sha
+          if ($tag -ne '6a1bc18abb22650aa5cb2b12022d5267b3e84c47') { throw 'Tag changed' }
+          $id = gh api "repos/$repo/releases/tags/v1.0.0" --jq .id
+          if ($id -ne '479607756') { throw 'Release changed' }
+          gh release edit v1.0.0 --repo $repo --notes-file RELEASE_NOTES.md
+          if ($LASTEXITCODE) { throw 'Could not update release notes' }
