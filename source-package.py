@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
 BASE = "DIVA-XInput-Bridge-v1.0.0"
 REV = "7e471cbfeaef6d06d01b66c33b6811e071e62866"
-NATIVE_HASH = "c41162cd3486382b2b8a5dc37df1e7233ce7926412ad0dc9f457d173d1684399"
+# Preserve upstream bytes, including the legacy single-byte encoding of Client.h.
+NATIVE_HASH = "ad804985fe6471ba6ffe8cc4670e63bab6ac923ac58001fd34170895140a5ede"
 NATIVE = """CMakeLists.txt
 LICENSE
 ViGEmClient.sln
