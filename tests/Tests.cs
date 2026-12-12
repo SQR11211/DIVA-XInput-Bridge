@@ -328,7 +328,7 @@ class Tests
                 return 0;
             }
             if (args.Contains("--ui")) { Screens(); UiProfile.CheckRepaints(); return 0; }
-            if (args.Contains("--ui-live")) { UiLive(); return 0; }
+            if (args.Contains("--ui-live")) { UiLive(args.Contains("--power-events")); return 0; }
             if (args.Length==2 && (args[0]=="--replay" || args[0]=="--replay-idle-reconnect"))
             { Replay(args[1],args[0]=="--replay-idle-reconnect"); return 0; }
             Core(); StartupReports(); Lifecycle(); Bench();
@@ -483,7 +483,10 @@ class Tests
         Console.WriteLine($"Replay inputs={valid} non-input={rejected} button changes={edges} four-held={chord} idle={neutral} Y+={up} Y-={down}");
     }
 
-    static void UiLive()
+    [DllImport("user32.dll", EntryPoint="SendMessageW", ExactSpelling=true)]
+    static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    static void UiLive(bool powerEvents)
     {
         Program.SetProcessDPIAware();
         System.Windows.Forms.Application.EnableVisualStyles();
@@ -524,7 +527,28 @@ class Tests
             long start=form.Current.Good;
             Pump(2000);
             Assert(form.Current.Good>start+200 && form.Current.Session==session,"tray");
+            // Only this form receives WM_POWERBROADCAST. The PC and USB bus stay awake.
+            void CheckPowerEvents(int resumeCode)
+            {
+                const uint powerBroadcast=0x218;
+                var before=form.Current;
+                void Notify(int code) => SendMessage(form.Handle,powerBroadcast,(IntPtr)code,IntPtr.Zero);
+                Notify(4); // PBT_APMSUSPEND
+                Until(()=>form.Current.Life==Life.Disconnected && Slots()==initial,"suspend cleanup");
+                var paused=form.Current;
+                Assert(!paused.Target && !paused.Usb && paused.Output.Equals(default(XUSB_REPORT)),"suspend neutral");
+                Notify(resumeCode); // PBT_APMRESUMEAUTOMATIC or PBT_APMRESUMESUSPEND
+                Until(()=>form.Current.Target && form.Current.Input.Connected && Slots()==initial+1,"resume target");
+                Notify(7); // Follow-up resume must not create another session.
+                Pump(600);
+                var after=form.Current;
+                Assert(after.Session==before.Session+1 && after.Target && after.Life==Life.Connected &&
+                    after.Good>paused.Good+30 && after.Bad==0 && Slots()==initial+1,"resume once");
+                Console.WriteLine($"PASS simulated power messages, visible={form.Visible}, resume={resumeCode}, session={after.Session}");
+            }
+            if (powerEvents) CheckPowerEvents(18);
             form.Restore(); Pump(250);
+            if (powerEvents) CheckPowerEvents(7);
             Console.WriteLine($"UI live {form.Current.Good} reports, {form.Current.Bad} invalid, sessions={form.Current.Session}");
             Assert(form.Visible && form.Current.Bad==0 && form.Current.Target,"restore");
             form.Quit();
