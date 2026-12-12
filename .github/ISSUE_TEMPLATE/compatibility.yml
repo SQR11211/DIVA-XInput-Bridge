@@ -5,11 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        請先移除帳號、使用者目錄、裝置序號、權杖及其他私人資訊。
+        請先移除帳號、使用者目錄、裝置序號、權杖及其他私人資訊。請勿上傳遊戲檔案。
 
-        アカウント名、パス、シリアル番号、トークンなどの個人情報を削除してください。
+        アカウント名、パス、シリアル番号、トークンなどの個人情報を削除してください。ゲームのファイルは添付しないでください。
 
-        Remove account names, paths, serial numbers, tokens and private data.
+        Remove account names, paths, serial numbers, tokens and private data. Do not attach game files.
   - type: input
     id: model
     attributes:
