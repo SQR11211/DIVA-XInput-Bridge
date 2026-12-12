@@ -46,7 +46,6 @@ PROJECT = """.gitattributes
 CHANGELOG.md
 LICENSE
 README.md
-STATUS.md
 THIRD_PARTY_NOTICES.txt
 build.cmd
 build.ps1

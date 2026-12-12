@@ -1,72 +1,76 @@
-name: Compatibility Report
-description: 回報特定控制器、遊戲或驅動的相容性
+name: 相容性 / 互換性 / Compatibility Report
+description: 裝置與遊戲 / 機器・ゲーム / Controllers and games
 title: "[Compatibility] "
 body:
   - type: markdown
     attributes:
       value: |
         請先移除帳號、使用者目錄、裝置序號、權杖及其他私人資訊。請勿上傳韌體、遊戲檔案或未授權資料。
+
+        アカウント名、パス、シリアル番号、トークンなどの個人情報を削除してください。ファームウェア、ゲームのファイルや無許可の資料は添付しないでください。
+
+        Remove account names, paths, serial numbers, tokens and private data. Do not attach firmware, game files or material you cannot share.
   - type: input
     id: model
     attributes:
-      label: 控制器型號
+      label: 控制器型號 / コントローラー型番 / Controller model
       placeholder: iPega PG-SW056
     validations:
       required: true
   - type: input
     id: board
     attributes:
-      label: PCB 或韌體版本（如已知）
-      description: 不必拆機或刷寫韌體。
+      label: PCB 或韌體 / 基板・ファームウェア / PCB or firmware version (if known)
+      description: 不必拆機或刷寫韌體。分解や書き換えは不要です。No disassembly or flashing needed.
   - type: input
     id: windows
     attributes:
-      label: Windows 版本、組建與架構
+      label: Windows 版本、組建與架構 / バージョン・ビルド・環境 / Windows build and architecture
     validations:
       required: true
   - type: input
     id: version
     attributes:
-      label: DIVA XInput Bridge 版本
-      description: 請查看「關於」頁面。
+      label: 程式版本 / アプリのバージョン / Bridge version
+      description: 請查看「關於」頁面。About 画面をご覧ください。See About.
     validations:
       required: true
   - type: dropdown
     id: slider
     attributes:
-      label: 實體滑條模式
+      label: 實體滑條模式 / 本体のスライダーモード / Hardware slider mode
       options:
         - NORMAL
         - ARCADE
-        - 兩者
-        - 未知或不適用
+        - 兩者 / 両方 / Both
+        - 未知或不適用 / 不明・該当なし / Unknown or N/A
     validations:
       required: true
   - type: dropdown
     id: steam
     attributes:
-      label: Steam Input 設定
+      label: Steam Input 設定 / 設定状況 / Steam Input setting
       options:
-        - 使用預設
-        - 強制啟用
-        - 強制停用
-        - 未知或不適用
+        - 使用預設 / 既定 / Default
+        - 強制啟用 / 有効 / Enabled
+        - 強制停用 / 無効 / Disabled
+        - 未知或不適用 / 不明・該当なし / Unknown or N/A
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 重現步驟或使用情境
-      description: 請依序說明如何連接、設定及操作，並列出預期與實際結果。
+      label: 重現步驟或使用情境 / 再現手順・使用例 / Steps or use case
+      description: 請依序說明如何連接、設定及操作，並列出預期與實際結果。手順、期待した結果、実際の結果を記載してください。Describe your setup, steps, expected and actual behavior.
     validations:
       required: true
   - type: textarea
     id: details
     attributes:
-      label: 遊戲、版本、ViGEmBus 版本、是否辨識或重複輸入
+      label: 遊戲、驅動、雙重輸入 / ゲーム・ドライバー・二重入力 / Game, driver, duplicate inputs
   - type: textarea
     id: diagnostics
     attributes:
-      label: 診斷日誌（選填）
-      description: 從「診斷」匯出，檢查私人資訊後只貼上與問題有關的片段。公開議題的內容所有人都能看到。
+      label: 診斷日誌（選填） / 診断ログ（任意） / Diagnostics (optional)
+      description: 從「診斷」匯出，檢查私人資訊後只貼上與問題有關的片段。公開議題的內容所有人都能看到。公開されるため、個人情報を除いた関連部分のみ添付してください。Issues are public. Share only relevant, redacted lines.
       render: text

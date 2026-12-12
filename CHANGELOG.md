@@ -1,46 +1,35 @@
-﻿# 更新紀錄
+﻿# 更新紀錄 / 更新履歴 / Changelog
 
 ## v1.0.0
 
-- 第一個公開發行版本，沿用 RC6 的 HID、XInput、預設映射與原廠 Stock 滑條行為。
+[繁體中文](#changes-zh) · [日本語](#changes-ja) · [English](#changes-en)
+
+<a id="changes-zh"></a>
+
+### 繁體中文
+
+- 第一個公開發行版本，支援 HID、XInput、預設映射與原廠 Stock 滑條行為。
 - 支援 18 顆實體按鍵的辨識與自訂、○／× 交換、雙軸顯示、輸入測試、設定匯入匯出、系統匣和診斷日誌。
 - 斷線時清除輸出並移除虛擬手把，限制恢復次數。實測按住大鍵及雙扳機斷線後未持續卡鍵。
-- RC6 通過單機 Mega Mix+ 遊玩與 S0 待命喚醒。初次掛載可能出現軸偏移，重插仍可能瞬間右偏。操作方式及未驗證環境見 README。
+- 已實測 Mega Mix+ 遊玩與 S0 待命喚醒。初次掛載可能出現軸偏移，重插仍可能瞬間右偏。操作方式及未驗證環境見 README。
 - 自有程式採 GPL-3.0-or-later，保留第三方授權。提供 Windows x64 Portable、對應原始碼及 SHA-256 校驗檔。
 
-## v1.0.0-rc.6　2026-12-12
+<a id="changes-ja"></a>
 
-- 減少重插後特定初始化報告導致的雙 X 軸短暫右偏與五次左偏。只處理符合回覆、序號和軸值特徵的片段，開機雙軸最多四筆，特定回覆後的左軸每組最多三筆。與該特徵完全重合的真實操作可能有最初幾筆軸值被視為待機。
-- 分開計數已辨識的 USB 與子命令回覆，避免這些回覆中斷持續按鍵。診斷可見校正筆數。
-- 提示首次掛載時先按放實體鍵以同步 Windows 初始軸值。沒有產生虛構的輸入。
-- 增加 Windows XInput 唯讀觀察、重插回放、確認鍵交換與缺少客戶端的測試。CI 驗證 DLL 及可重現的 Portable 建置。
+### 日本語
 
-## v1.0.0-rc.3.ui-beta.1　2026-12-12
+- Windows x64 向け初の正式版。HID 入力、XInput 出力、ボタンの初期割り当て、純正スライダー処理を採用しました。
+- 18 ボタンの識別と変更、○／× の入れ替え、両軸の表示、入力テスト、設定の入出力、通知領域、診断に対応します。
+- 切断時に出力を解除し、再接続回数を制限します。ボタンと両トリガーを押したまま切断した際、入力は残りませんでした。
+- Mega Mix+ と S0 待機復帰を実機で確認しました。接続直後の軸ずれと再接続時の一瞬の右振れについては [README](README.md#ja) を参照してください。
+- GPL-3.0-or-later を採用し、第三者のライセンスを維持しています。ポータブル版、対応するソースと SHA-256 を配布します。
 
-- 快取控制器底圖和按鍵亮起圖案，輸入變動只重畫受影響的區域。
-- 重用側欄、系統匣選單和已開啟的頁面。按鍵配置共用一份 XInput 選單，保留鍵盤操作。
-- 分開更新示意圖、軸值、統計和封包。診斷日誌有新事件才重建，最小化停止畫面更新。
-- 新增 WinForms 效能量測與局部重畫回歸測試。沿用 RC3 的 HID、按鍵映射、Stock 滑條與 ViGEm 路徑。
+<a id="changes-en"></a>
 
-## v1.0.0-rc.3　2026-12-12
+### English
 
-- 在兩種硬體模式逐一確認 18 鍵的按下與放開位元。四個主鍵依實機維持 X → Y、Y → X、B → A、A → B。
-- 依實機修正新設定的 Y 方向、搖桿圖示與雙軸回中值，避免純水平操作產生垂直偏移。保留匯入與既有設定的反轉選項。
-- 逐鍵工具開啟時依主螢幕 DPI 調整視窗與提示，開始後解除置頂。
-
-## v1.0.0-rc.2　2026-12-12
-
-- 依 PG-SW056 正面參考圖調整外框、雙搖桿、十字鍵、Capture 區、模式開關與功能鍵。圖中以 X、Y、B、A 顯示四個實體印字。
-- 配置、輸入測試與逐鍵驗收一併標示實體字母及遊戲符號。HID 來源與預設輸出維持原候選配置。
-
-## v1.0.0-rc.1　2026-12-12
-
-- 保留 C#、WinForms、原廠雙軸與 ViGEm，改由同一工作執行緒處理每個有效報告及輸出。
-- 修復斷線沿用舊按鍵、未初始化軸滿偏、短包讀取舊資料、非同步取消後重用記憶體及部分初始化失敗時未清理。
-- 加入受限重連、單例、待機恢復、七頁雙語介面、逐鍵來源辨識、按鍵配置匯入匯出、原始擷取與診斷。
-- 限制裝置範圍至目標 USB 規格，排除未驗證的 0x3F 與同 VID 廣泛匹配。移除定期重送握手與固定 8 ms 輸出輪詢。
-- 驅動改由使用者另行安裝。
-
-## 舊版 v1.0
-
-原始 ZIP 與散裝主程式來源相同，無附帶版本庫。保留為本機回歸基準。
+- First stable Windows x64 release, with HID input, XInput output, default bindings and factory slider behavior.
+- Includes identification and remapping for 18 buttons, ○/× swap, dual-axis display, input tests, profile import and export, system tray support and diagnostics.
+- Disconnects clear output and remove the virtual controller. Recovery attempts are limited. In testing, no button or trigger stayed pressed after unplugging.
+- Tested Mega Mix+ and S0 standby recovery on one device. See the [README](README.md#en) for known axis offsets on startup and brief rightward movement on reconnect.
+- GPL-3.0-or-later for the project, with original third-party licenses retained. Portable and corresponding source archives include separate SHA-256 files.
