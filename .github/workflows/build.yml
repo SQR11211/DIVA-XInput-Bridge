@@ -1,0 +1,22 @@
+﻿name: Windows x64
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Roslyn and run offline regression
+        shell: powershell
+        run: .\build.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DIVA-x64-build-without-native-client
+          path: |
+            out/XInputBridge.exe
+            README.md
+            LICENSE
+            THIRD_PARTY_NOTICES.txt
+            CHANGELOG.md
+          if-no-files-found: error
