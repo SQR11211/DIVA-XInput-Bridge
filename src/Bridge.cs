@@ -15,7 +15,7 @@ namespace XInputBridge
         public bool Target, Usb;
         public SwitchProState Input;
         public XUSB_REPORT Output;
-        public long Good, Bad, Cycle, Session;
+        public long Good, Bad, Cycle, Session, Replies;
         public int Released, Length;
         public double Hz, Milliseconds;
     }
@@ -225,12 +225,20 @@ namespace XInputBridge
             long window = Stopwatch.GetTimestamp();
             int count = 0, invalid = 0;
             uint held = 0;
-            bool first = true, armed = false;
+            bool first = true, armed = false, awaitingReply = true;
             while (!change.WaitOne(0))
             {
                 int n = device.Read(packet);
                 long start = Stopwatch.GetTimestamp();
                 if (change.WaitOne(0)) return;
+                // Observed one 21 .. 80 30 handshake ACK among the first input frames.
+                if (awaitingReply && n == 64 && packet[0] == 0x21 && packet[13] == 0x80 && packet[14] == 0x30)
+                {
+                    awaitingReply = false;
+                    lock (sync) { state.Replies++; recording?.Add(packet,n,start); }
+                    continue;
+                }
+                if (count >= 8) awaitingReply = false;
                 bool valid = ReportParser.TryParse(packet, n, out var input);
                 var output = valid && pad != null ? Mapper.Map(input, options) : default;
                 pad?.Send(output);
@@ -294,3 +302,4 @@ namespace XInputBridge
         }
     }
 }
+

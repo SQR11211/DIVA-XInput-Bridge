@@ -209,7 +209,10 @@ namespace XInputBridge
     sealed class HidTransport : IInput
     {
         readonly ManualResetEvent done = new ManualResetEvent(false);
-        readonly WaitHandle[] events;
+        readonly WaitHandle stop;
+        readonly IntPtr[] events;
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern int WaitForMultipleObjects(int count, IntPtr[] handles, bool all, int timeout);
         IntPtr handle, ov, buffer;
         public static IInput Find(WaitHandle stop)
         {
@@ -220,7 +223,9 @@ namespace XInputBridge
 
         HidTransport(HidDeviceInfo device, WaitHandle stop)
         {
-            events = new WaitHandle[] { stop, done };
+            this.stop = stop;
+            // The worker owns done and Bridge keeps stop alive until the worker exits.
+            events = new[] { stop.SafeWaitHandle.DangerousGetHandle(), done.SafeWaitHandle.DangerousGetHandle() };
             try
             {
                 handle = Open(device, HidNative.GENERIC_READ | HidNative.GENERIC_WRITE);
@@ -266,7 +271,7 @@ namespace XInputBridge
 
         int Transfer(bool write)
         {
-            if (events[0].WaitOne(0)) throw new OperationCanceledException();
+            if (stop.WaitOne(0)) throw new OperationCanceledException();
             done.Reset();
             Marshal.WriteInt64(ov, 0, 0);
             Marshal.WriteInt64(ov, 8, 0);
@@ -277,7 +282,11 @@ namespace XInputBridge
             int error = Marshal.GetLastWin32Error();
             if (error != HidNative.ERROR_IO_PENDING) throw new System.ComponentModel.Win32Exception(error);
             int signal = -1;
-            try { signal = WaitHandle.WaitAny(events, write ? 300 : 150); }
+            try
+            {
+                signal = WaitForMultipleObjects(2, events, false, write ? 300 : 150);
+                if (signal < 0) throw new System.ComponentModel.Win32Exception();
+            }
             finally
             {
                 // Cancel requests completion. The kernel still owns ov and buffer until drained.
@@ -310,3 +319,4 @@ namespace XInputBridge
         }
     }
 }
+

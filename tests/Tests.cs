@@ -189,10 +189,19 @@ class Tests
     {
         try
         {
+            using (var guard=new Mutex(true,"DivaXInputBridge_SingleInstance",out bool first))
+            {
+            if (!first && args.Any(a=>a.StartsWith("--live") || a=="--ui-live" || a=="--native"))
+                throw new InvalidOperationException("Close the other bridge before live tests");
+            if (args.Contains("--ui")) { Screens(); return 0; }
+            if (args.Contains("--ui-live")) { UiLive(); return 0; }
+            if (args.Length==2 && args[0]=="--replay") { Replay(args[1]); return 0; }
             Core(); Lifecycle(); Bench();
             Console.WriteLine("PASS " + checkedCount);
             if (args.Contains("--native")) Native();
+            if (args.Contains("--live")) Live(args.Contains("--soak"));
             return 0;
+            }
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
@@ -200,6 +209,159 @@ class Tests
     [DllImport("xinput1_4.dll")] static extern int XInputGetState(int slot, out State s);
     [StructLayout(LayoutKind.Sequential)] struct State { public uint Packet; public XUSB_REPORT Gamepad; }
     static int Slots() => Enumerable.Range(0,4).Count(i => XInputGetState(i,out _) == 0);
+    static void Replay(string path)
+    {
+        var options=new MappingOptions();
+        int valid=0, rejected=0, edges=0;
+        uint before=0;
+        long last=-1;
+        foreach (var line in File.ReadLines(path).Skip(1))
+        {
+            var columns=line.Split(',');
+            if (columns.Length!=4) throw new InvalidDataException(line);
+            long t=long.Parse(columns[0]);
+            Assert(t>=last,"timestamp");
+            last=t;
+            var data=columns[3].Length==0?Array.Empty<byte>():columns[3].Split('-').Select(h=>Convert.ToByte(h,16)).ToArray();
+            Assert(data.Length==int.Parse(columns[2]),"length mismatch");
+            if (!ReportParser.TryParse(data,data.Length,out var s))
+            {
+                Assert(Mapper.Map(s,options).Equals(default(XUSB_REPORT)), "reject leaked input");
+                rejected++;
+                continue;
+            }
+            var r=Mapper.Map(s,options);
+            if (s.Buttons!=before)
+            {
+                Console.WriteLine("{0} us {1} HID={2:X6} Xbox={3:X4} LT={4} RT={5}",t,columns[1],s.Buttons,r.wButtons,r.bLeftTrigger,r.bRightTrigger);
+                edges++;
+                before=s.Buttons;
+            }
+            valid++;
+        }
+        Assert(valid>0,"empty capture");
+        Console.WriteLine($"Replay inputs={valid} non-input={rejected} button changes={edges}");
+    }
+
+    static void UiLive()
+    {
+        Program.SetProcessDPIAware();
+        System.Windows.Forms.Application.EnableVisualStyles();
+        int initial=Slots();
+        using (var form=new MainForm(Array.Empty<string>()))
+        {
+            form.ShowInTaskbar=false;
+            form.StartPosition=System.Windows.Forms.FormStartPosition.Manual;
+            form.Location=new System.Drawing.Point(-8000,0);
+            form.Show();
+            void Pump(int ms)
+            {
+                var t=Stopwatch.StartNew();
+                while (t.ElapsedMilliseconds<ms)
+                {
+                    System.Windows.Forms.Application.DoEvents();
+                    Thread.Sleep(5);
+                }
+            }
+            Pump(1300);
+            Assert(form.Current.Target && Slots()==initial+1,"UI target");
+            long session=form.Current.Session;
+            foreach (int page in new[]{0,3,5,1,2,4,6,0})
+            {
+                form.Navigate(page);
+                var n=form.Current.Good;
+                Pump(1100);
+                Assert(form.Current.Good-n>100 && form.Current.Session==session,"UI page "+page);
+                using (var bmp=new System.Drawing.Bitmap(form.Width,form.Height))
+                {
+                    form.DrawToBitmap(bmp,new System.Drawing.Rectangle(0,0,form.Width,form.Height));
+                    bmp.Save("out/live-ui-"+page+".png");
+                }
+            }
+            form.Close();
+            Pump(200);
+            Assert(!form.Visible && !form.IsDisposed,"close to tray");
+            long start=form.Current.Good;
+            Pump(2000);
+            Assert(form.Current.Good>start+200 && form.Current.Session==session,"tray");
+            form.Restore(); Pump(250);
+            Console.WriteLine($"UI live {form.Current.Good} reports, {form.Current.Bad} invalid, sessions={form.Current.Session}");
+            Assert(form.Visible && form.Current.Bad==0 && form.Current.Target,"restore");
+            form.Quit();
+        }
+        Until(()=>Slots()==initial,"UI remove");
+        Console.WriteLine("PASS live navigation, tray close/restore and quit");
+    }
+
+    static void Screens()
+    {
+        Program.SetProcessDPIAware();
+        System.Windows.Forms.Application.EnableVisualStyles();
+        foreach (float scale in new[]{1f,1.5f,2f})
+        using (var form=new MainForm(new[]{"--no-hid","--no-vigem"}, scale))
+        {
+            form.ShowInTaskbar=false;
+            form.StartPosition=System.Windows.Forms.FormStartPosition.Manual;
+            form.Location=new System.Drawing.Point(-8000,0);
+            form.Show();
+            foreach (int width in new[]{1020,800})
+            {
+                form.ClientSize=new System.Drawing.Size((int)(width*scale),(int)(706*scale));
+                for(int i=0;i<7;i++)
+                {
+                    form.Navigate(i);
+                    System.Windows.Forms.Application.DoEvents();
+                    using(var bmp=new System.Drawing.Bitmap(form.Width,form.Height))
+                    {
+                        form.DrawToBitmap(bmp,new System.Drawing.Rectangle(0,0,form.Width,form.Height));
+                        bmp.Save("out/ui-"+(int)(scale*100)+"-"+width+"-"+i+".png");
+                    }
+                }
+            }
+            form.Quit();
+        }
+        Console.WriteLine("PASS 42 UI renders");
+    }
+
+    static void Live(bool soak)
+    {
+        foreach (var d in HidEnumerator.Enumerate()) Console.WriteLine(d.Display);
+        var process = Process.GetCurrentProcess();
+        using (var bridge = new Bridge(new MappingOptions(), HidTransport.Find, () => new ViGEm.Pad()))
+        {
+            var record = new Recording("Unspecified");
+            bridge.Exchange(record);
+            var raw = new byte[64];
+            var timings = new System.Collections.Generic.List<double>();
+            long previous = 0;
+            var watch = Stopwatch.StartNew();
+            var cpu = process.TotalProcessorTime;
+            for (int i=0; i<(soak ? 6000 : 150); i++)
+            {
+                Thread.Sleep(33);
+                var s = bridge.Read(raw);
+                if (s.Good != previous && s.Target && s.Input.Connected) timings.Add(s.Milliseconds*1000);
+                previous = s.Good;
+                if (i%150 == 149 || i == 30)
+                {
+                    process.Refresh();
+                    Console.WriteLine("{0:F1}s {1} reports={2} invalid={3} Hz={4:F2} handles={5} managed={6} cpu_s={7:F3}",
+                        watch.Elapsed.TotalSeconds,s.Life,s.Good,s.Bad,s.Hz,process.HandleCount,GC.GetTotalMemory(false),
+                        (process.TotalProcessorTime-cpu).TotalSeconds);
+                    Console.WriteLine(BitConverter.ToString(raw,0,Math.Min(12,s.Length)));
+                    if (!s.Input.Connected) break;
+                }
+            }
+            bridge.Exchange(null);
+            if (record.Count > 0) record.Export("out/live-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
+            Console.WriteLine(bridge.Log);
+            Assert(timings.Count > 0,"live USB to ViGEm");
+            timings.Sort();
+            Console.WriteLine("UI samples {0} parse/map/ViGEm us median={1:F3} p99={2:F3} max={3:F3}",
+                timings.Count,timings[timings.Count/2],timings[timings.Count*99/100],timings.Last());
+        }
+    }
+
     static void Native()
     {
         Console.WriteLine("Matching HID: "+HidEnumerator.Enumerate().Count);
@@ -217,3 +379,6 @@ class Tests
         Console.WriteLine("PASS ViGEm neutral attach/remove x3");
     }
 }
+
+
+
