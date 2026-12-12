@@ -222,7 +222,7 @@ namespace XInputBridge
         Label Value(string name)
         {
             var v=LabelOf("—",Ink);
-            Band(43,Row,new[]{40},LabelOf(name,Muted),v);
+            Band(40,Row,new[]{40},LabelOf(name,Muted),v);
             return v;
         }
         void Actions(params Button[] buttons) =>
@@ -329,7 +329,7 @@ namespace XInputBridge
             var action=ButtonOf("",()=>{running=!running; bridge.Enable(running);},true);
             action.Enabled=!offline;
             Band(52,Bg,new[]{67},LabelOf("iPega PG-SW056",Ink,emphasis),action);
-            Pad(244);
+            Pad(267);
             Line(T("橫條顯示 LX / RX 軸偏移，無法區分觸碰和搖桿。","Bars show LX / RX deflection. Sticks and touch share these axes."),40);
             var usb=Value(T("USB 連接","USB device"));
             var x=Value(T("虛擬控制器","Virtual controller"));
@@ -338,7 +338,7 @@ namespace XInputBridge
             mode.Text="Stock   /   "+Modes[o.Mode];
             var hz=Value(T("HID 回報率","HID report rate"));
             var detail=LabelOf("",Warning);
-            Band(56,Bg,null,detail);
+            Band(48,Bg,null,detail);
             refresh.Add(s=>{
                 action.Text=running?T("停止轉譯","Stop"):T("啟動轉譯","Start");
                 usb.Text=s.Usb ? "057E:2009   /   Switch HID" : T("未連接","Disconnected");
@@ -445,7 +445,7 @@ namespace XInputBridge
         {
             Line(T("Stock  ·  保留原廠雙軸訊號。滑條與實體搖桿共用軸，無獨立觸控區資料。",
                 "Stock  ·  Shared axes. Individual touch regions are unavailable."),44);
-            Pad(192);
+            Pad(230);
             Axes();
             Section(T("硬體模式","Hardware mode"));
             Band(46,Row,new[]{55},LabelOf(T("實體開關位置（手動標記）","Switch position (manual label)"),Ink),
@@ -463,7 +463,7 @@ namespace XInputBridge
 
         void Test()
         {
-            Pad(198);
+            Pad(245);
             Axes();
             var pressed=Value(T("實體按鍵（依配置）","Physical (profile)"));
             var parsed=Value(T("解析結果","Parsed bits"));
@@ -589,6 +589,3 @@ namespace XInputBridge
         }
     }
 }
-
-
-

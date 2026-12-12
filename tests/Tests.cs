@@ -362,6 +362,13 @@ class Tests
             bridge.Exchange(null);
             if (record.Count > 0) record.Export("out/live-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
             Console.WriteLine(bridge.Log);
+            var all = record.Durations();
+            if (all.Length > 0)
+            {
+                Array.Sort(all);
+                Console.WriteLine("Recorded reports {0} parse/map/send us median={1:F3} p99={2:F3} max={3:F3}",
+                    all.Length,all[all.Length/2]*1000,all[all.Length*99/100]*1000,all.Last()*1000);
+            }
             Assert(timings.Count > 0,"live USB to ViGEm");
             timings.Sort();
             Console.WriteLine("UI samples {0} parse/map/ViGEm us median={1:F3} p99={2:F3} max={3:F3}",
@@ -386,7 +393,3 @@ class Tests
         Console.WriteLine("PASS ViGEm neutral attach/remove x3");
     }
 }
-
-
-
-

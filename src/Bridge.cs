@@ -26,15 +26,18 @@ namespace XInputBridge
         const int Capacity = 15000;
         readonly byte[] bytes = new byte[64 * Capacity];
         readonly long[] times = new long[Capacity];
+        readonly double[] duration = new double[Capacity];
         readonly int[] sizes = new int[Capacity];
         public readonly string Mode;
         public int Count { get; private set; }
         public bool Full => Count == Capacity;
         public Recording(string mode) { Mode = mode; }
-        public void Add(byte[] b, int n, long t)
+        public double[] Durations() => Array.FindAll(duration, ms => ms > 0);
+        public void Add(byte[] b, int n, long t, double ms = 0)
         {
             if (Full) return;
             times[Count] = t;
+            duration[Count] = ms;
             sizes[Count] = n;
             Buffer.BlockCopy(b, 0, bytes, Count * 64, n);
             Count++;
@@ -265,7 +268,7 @@ namespace XInputBridge
                     state.Target = pad != null;
                     state.Length = n;
                     Buffer.BlockCopy(packet, 0, latest, 0, n);
-                    recording?.Add(packet, n, start);
+                    recording?.Add(packet, n, start, pad != null && valid ? ms : 0);
                     state.Input = input;
                     state.Output = output;
                     state.Milliseconds = pad != null && valid ? ms : 0;
@@ -318,5 +321,3 @@ namespace XInputBridge
         }
     }
 }
-
-

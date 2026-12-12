@@ -55,6 +55,13 @@ internal sealed class Verify : Form
         };
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg==0x219 && (m.WParam.ToInt64()==7 || m.WParam.ToInt64()==0x8000))
+            bridge?.Arrived();
+        base.WndProc(ref m);
+    }
+
     void Advance(string result)
     {
         var snap=bridge.Read();
