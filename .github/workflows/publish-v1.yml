@@ -1,0 +1,53 @@
+# Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Publish verified v1.0.0
+on:
+  push:
+    branches: ['release/v1.0.0']
+    paths: ['.github/workflows/publish-v1.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-v1-0-0
+jobs:
+  publish:
+    if: github.repository == 'SQR11211/DIVA-XInput-Bridge' && !github.event.repository.private
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            RELEASE_NOTES.md
+          sparse-checkout-cone-mode: false
+      - name: Check source, build and all four release files
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'SQR11211/DIVA-XInput-Bridge'
+          $commit = '6a1bc18abb22650aa5cb2b12022d5267b3e84c47'
+          $run = gh api "repos/$repo/actions/runs/48993718991" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.head_sha -ne $commit -or $run.conclusion -ne 'success') { throw 'Unexpected CI head' }
+          gh run download 48993718991 --repo $repo --name DIVA-Windows-x64-and-source --dir assets
+          if ($LASTEXITCODE) { throw 'Could not retrieve verified CI output' }
+          $expected = @{
+            'DIVA-XInput-Bridge-v1.0.0-source.zip' = '5205b77621b3df580c7d1c48c17da777eb2d0380ead0e86ef452310efc6bfec4'
+            'DIVA-XInput-Bridge-v1.0.0-source.zip.sha256' = '9de3ecdbab8f3fa0588ca6adcd3fce8da3a7bb8a55efe88f6174f99114e92aae'
+            'DIVA-XInput-Bridge-v1.0.0-win-x64.zip' = '5bc2396f6d0c6bff19e15b6861b613b23722a1b829140c6f4313f98b103abe95'
+            'DIVA-XInput-Bridge-v1.0.0-win-x64.zip.sha256' = '1975735440bb8012f243c3cbd7034cbac5372c49c6135a44f62a7ef363444525'
+          }
+          if ((Get-ChildItem assets -File).Count -ne 4) { throw 'Unexpected asset count' }
+          foreach ($name in $expected.Keys) {
+            if ((Get-FileHash "assets/$name" -Algorithm SHA256).Hash -ne $expected[$name]) { throw "Mismatch $name" }
+            Write-Host "Verified $name"
+          }
+          if ((gh api "repos/$repo" --jq .visibility) -ne 'public') { throw 'Repository is not public' }
+          if ((gh api "repos/$repo/commits/main" --jq .sha) -ne $commit) { throw 'Unexpected main revision' }
+          $existing = gh api "repos/$repo/git/matching-refs/tags/v1.0.0" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $existing) { throw 'Check existing tag before proceeding' }
+          $files = @($expected.Keys | ForEach-Object { "assets/$_" })
+          gh release create v1.0.0 @files --repo $repo --target $commit --title "DIVA XInput Bridge v1.0.0" --notes-file RELEASE_NOTES.md --latest
+          if ($LASTEXITCODE) { throw 'Release creation failed' }
+          if ((gh api "repos/$repo/git/ref/tags/v1.0.0" --jq .object.sha) -ne $commit) { throw 'Check tag target' }
