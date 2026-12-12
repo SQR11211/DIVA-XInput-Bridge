@@ -223,7 +223,7 @@ class Tests
                 using (var verify=new Verify()) System.Windows.Forms.Application.Run(verify);
                 return 0;
             }
-            if (args.Contains("--ui")) { Screens(); return 0; }
+            if (args.Contains("--ui")) { Screens(); UiProfile.CheckRepaints(); return 0; }
             if (args.Contains("--ui-live")) { UiLive(); return 0; }
             if (args.Length==2 && args[0]=="--replay") { Replay(args[1]); return 0; }
             Core(); Lifecycle(); Bench();

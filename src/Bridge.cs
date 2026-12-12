@@ -108,6 +108,9 @@ namespace XInputBridge
             lock (sync) { var old = recording; recording = next; return old; }
         }
         public int Recorded { get { lock (sync) return recording?.Count ?? -1; } }
+        // UI diagnostics only. Avoid copying the whole queue when no event was added.
+        int logRevision;
+        internal int LogRevision { get { lock (sync) return logRevision; } }
         public string Log
         {
             get
@@ -123,6 +126,7 @@ namespace XInputBridge
             {
                 if (events.Count == 250) events.Dequeue();
                 events.Enqueue(DateTime.Now.ToString("MM-dd HH:mm:ss.fff  ") + text);
+                unchecked { logRevision++; }
             }
         }
 

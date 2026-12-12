@@ -36,107 +36,234 @@ namespace XInputBridge
             BackColor = MainForm.Well;
             AccessibleName = "PG-SW056   X   Y   B   A";
         }
+
+        readonly Pen edge = new Pen(Color.FromArgb(101,122,146),2) { LineJoin=LineJoin.Round };
+        readonly Pen inset = new Pen(Color.FromArgb(72,91,114),2);
+        readonly Brush accent = new SolidBrush(MainForm.Blue), body = new SolidBrush(Color.FromArgb(44,57,73)),
+            well = new SolidBrush(MainForm.Well), ink = new SolidBrush(MainForm.Ink),
+            muted = new SolidBrush(Color.FromArgb(166,186,206));
+        readonly Font small = new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel);
+        readonly Font letter = new Font("Segoe UI",55,FontStyle.Bold,GraphicsUnit.Pixel);
+        readonly StringFormat format = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center };
+        Bitmap panel;
+        readonly Bitmap[] highlights=new Bitmap[20];
+        float scale;
+        int left,top;
+        bool released;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !released)
+            {
+                released=true;
+                ClearImages();
+                edge.Dispose(); inset.Dispose(); accent.Dispose(); body.Dispose();
+                well.Dispose(); ink.Dispose(); muted.Dispose();
+                small.Dispose(); letter.Dispose(); format.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        void ClearImages()
+        {
+            panel?.Dispose();
+            panel=null;
+            for(int i=0;i<highlights.Length;i++)
+            {
+                highlights[i]?.Dispose();
+                highlights[i]=null;
+            }
+        }
+
+        // Only the fitted illustration needs storage. Changing the side margins is free.
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            float fit=Math.Min(Width/646f,Height/382f);
+            if (fit!=scale) { ClearImages(); scale=fit; }
+            left=(Width-(int)Math.Ceiling(646*scale))/2;
+            top=(Height-(int)Math.Ceiling(382*scale))/2;
+        }
+        Rectangle Pixels(int x,int y,int w,int h) => Rectangle.FromLTRB(
+            left+(int)(x*scale)-2,top+(int)(y*scale)-2,
+            left+(int)Math.Ceiling((x+w)*scale)+2,top+(int)Math.Ceiling((y+h)*scale)+2);
+
+        static int X(int i) => i<4 ? 143+i*120 : i<8 ? Arrows[i-4].X :
+            i<14 ? 435+(i-8)*29 : i<16 ? 79+(i-14)*75 : i==16 ? 580 : 323;
+        Rectangle KeyArea(int i)
+        {
+            int x=X(i);
+            if (i<4) return Pixels(x-54,233,108,108);
+            if (i<8) return Pixels(x-11,Arrows[i-4].Y-11,22,22);
+            if (i==17) return Pixels(252,96,142,59);
+            if (i==14 || i==15) return Pixels(x-38,75,76,76);
+            return Pixels(x-20,(i==16 ? 94 : 126)-16,40,32);
+        }
+
         public void UpdatePad(SwitchProState s)
         {
-            if (s.Connected == input.Connected && s.Buttons == input.Buttons &&
-                s.LX == input.LX && s.LY == input.LY && s.RX == input.RX && s.RY == input.RY) return;
-            input = s;
-            Invalidate();
+            var old=input;
+            input=s;
+            if (scale<=0) return;
+            uint diff=old.Buttons^s.Buttons;
+            if (diff!=0)
+                for (int i=0;i<options.Bits.Length;i++)
+                    if ((diff & (1u<<options.Bits[i]))!=0) Invalidate(KeyArea(i));
+            bool connection=s.Connected!=old.Connected;
+            if (connection || old.LX!=s.LX || old.LY!=s.LY) Invalidate(KeyArea(14));
+            if (connection || old.RX!=s.RX || old.RY!=s.RY) Invalidate(KeyArea(15));
+            if (connection || old.LX!=s.LX) Invalidate(Pixels(60,179,260,20));
+            if (connection || old.RX!=s.RX) Invalidate(Pixels(326,179,260,20));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
-            float scale = Math.Min(Width/646f,Height/382f);
-            if (scale <= 0) return;
-            g.TranslateTransform((Width-646*scale)/2,(Height-382*scale)/2);
-            g.ScaleTransform(scale,scale);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var edge = new Pen(Color.FromArgb(101,122,146),2) { LineJoin=LineJoin.Round })
-            using (var inset = new Pen(Color.FromArgb(72,91,114),2))
-            using (var accent = new SolidBrush(MainForm.Blue))
-            using (var body = new SolidBrush(Color.FromArgb(44,57,73)))
-            using (var well = new SolidBrush(MainForm.Well))
-            using (var ink = new SolidBrush(MainForm.Ink))
-            using (var muted = new SolidBrush(Color.FromArgb(166,186,206)))
-            using (var small = new Font("Segoe UI",14,FontStyle.Bold,GraphicsUnit.Pixel))
-            using (var letter = new Font("Segoe UI",55,FontStyle.Bold,GraphicsUnit.Pixel))
-            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            if (scale<=0) return;
+            if (panel==null)
             {
-                bool On(int i) => input.Held(options.Bits[i]);
-                g.FillPolygon(body,Shell);
-                g.DrawPolygon(edge,Shell);
-                g.DrawLines(inset,new[]{new Point(14,84),new Point(130,34),new Point(163,30),
-                    new Point(484,30),new Point(517,34),new Point(633,84)});
-                g.DrawLines(inset,new[]{new Point(14,307),new Point(136,350),new Point(164,354),
-                    new Point(482,354),new Point(510,350),new Point(633,307)});
-                g.FillRectangle(well,315,7,16,6);
-                g.FillRectangle(well,316,367,14,6);
-                g.DrawString("PG-SW056",small,muted,323,54,format);
-
-                void Stick(int x,int a,int b,int index)
+                var bitmap=new Bitmap((int)Math.Ceiling(646*scale),(int)Math.Ceiling(382*scale),
+                    System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try
                 {
-                    g.FillEllipse(well,x-35,78,70,70);
-                    g.DrawEllipse(edge,x-35,78,70,70);
-                    float dx = input.Connected ? (a-StockSlider.CenterX)/146f : 0;
-                    float dy = input.Connected ? (StockSlider.CenterY-b)/146f : 0;
-                    g.FillEllipse(On(index)?accent:body,x-20+dx,93+dy,40,40);
-                    g.DrawEllipse(edge,x-20+dx,93+dy,40,40);
-                    g.DrawString(index==14?"L":"R",small,On(index)?well:ink,x+dx,113+dy,format);
+                    using (var surface=Graphics.FromImage(bitmap))
+                    {
+                        surface.Clear(MainForm.Well);
+                        surface.ScaleTransform(scale,scale);
+                        surface.SmoothingMode=SmoothingMode.AntiAlias;
+                        DrawPanel(surface);
+                    }
+                    panel=bitmap;
                 }
-                Stick(79,input.LX,input.LY,14);
-                Stick(154,input.RX,input.RY,15);
-                g.FillPolygon(well,Cross);
-                g.DrawPolygon(edge,Cross);
-                for (int i=0; i<4; i++)
-                {
-                    var p=Arrows[i];
-                    if (On(i+4)) g.FillRectangle(accent,p.X-8,p.Y-8,16,16);
-                    g.DrawString(MappingOptions.Keys[i+4],small,On(i+4)?well:muted,p.X,p.Y,format);
-                }
+                catch { bitmap.Dispose(); throw; }
+            }
+            var g=e.Graphics;
+            var clip=Rectangle.Intersect(e.ClipRectangle,new Rectangle(left,top,panel.Width,panel.Height));
+            if (clip.IsEmpty) return;
+            g.DrawImage(panel,clip,clip.X-left,clip.Y-top,clip.Width,clip.Height,GraphicsUnit.Pixel);
+            for (int i=0;i<18;i++)
+            {
+                bool down=input.Held(options.Bits[i]);
+                if (!down && i!=14 && i!=15) continue;
+                var area=KeyArea(i);
+                if (!clip.IntersectsWith(area)) continue;
+                bool stick=i==14 || i==15;
+                int slot=stick && !down ? i+4 : i;
+                if (highlights[slot]==null) highlights[slot]=Highlight(area,i,down);
+                if (stick && input.Connected)
+                    area.Offset((int)Math.Round(((i==14?input.LX:input.RX)-StockSlider.CenterX)*scale/146),
+                        (int)Math.Round((StockSlider.CenterY-(i==14?input.LY:input.RY))*scale/146));
+                g.DrawImageUnscaled(highlights[slot],area.Location);
+            }
+            if (!input.Connected) return;
+            g.TranslateTransform(left,top);
+            g.ScaleTransform(scale,scale);
+            for (int i=0;i<2;i++)
+            {
+                int x=190+i*266;
+                int offset=((i==0 ? input.LX : input.RX)-StockSlider.CenterX)*128/2048;
+                if (offset!=0 && clip.IntersectsWith(Pixels(x-130,179,260,20)))
+                    g.FillRectangle(accent,x+Math.Min(0,offset),181,Math.Abs(offset),16);
+            }
+        }
 
-                g.FillPolygon(On(17)?accent:well,CapturePanel);
+        // Transparent, tightly bounded sprites keep glyph rasterization off the hot path.
+        Bitmap Highlight(Rectangle area,int i,bool down)
+        {
+            var image=new Bitmap(area.Width,area.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try
+            {
+                using (var g=Graphics.FromImage(image))
+                {
+                    g.TranslateTransform(left-area.Left,top-area.Top);
+                    g.ScaleTransform(scale,scale);
+                    g.SmoothingMode=SmoothingMode.AntiAlias;
+                    if (i==14 || i==15)
+                    {
+                        int x=X(i);
+                        g.FillEllipse(down?accent:body,x-20,93,40,40);
+                        g.DrawEllipse(edge,x-20,93,40,40);
+                        g.DrawString(i==14?"L":"R",small,down?well:ink,x,113,format);
+                    }
+                    else Key(g,i,down);
+                }
+                return image;
+            }
+            catch { image.Dispose(); throw; }
+        }
+
+        void Key(Graphics g,int i,bool down)
+        {
+            int x=X(i);
+            Brush glyph=down?well:ink;
+            if (i<4)
+            {
+                g.FillEllipse(down?accent:body,x-50,237,100,100);
+                g.DrawEllipse(inset,x-50,237,100,100);
+                g.DrawString(MappingOptions.FaceLegends[i],letter,glyph,x,285,format);
+            }
+            else if (i<8)
+            {
+                int y=Arrows[i-4].Y;
+                if (down) g.FillRectangle(accent,x-8,y-8,16,16);
+                g.DrawString(MappingOptions.Keys[i],small,down?well:muted,x,y,format);
+            }
+            else if (i==17)
+            {
+                g.FillPolygon(down?accent:well,CapturePanel);
                 g.DrawPolygon(edge,CapturePanel);
-                g.DrawString("Capture",small,On(17)?well:ink,323,126,format);
+                g.DrawString("Capture",small,glyph,x,126,format);
+            }
+            else
+            {
+                int y=i==16?94:126;
+                g.FillEllipse(down?accent:well,x-13,y-13,26,26);
+                g.DrawEllipse(edge,x-13,y-13,26,26);
+                g.DrawString(i==16?"H":MappingOptions.Keys[i],small,glyph,x,y,format);
+            }
+        }
 
-                // LED and the physical switch are landmarks only. No state is inferred.
-                g.DrawEllipse(edge,393,115,23,23);
-                g.DrawString("LED",small,muted,405,97,format);
-                g.FillRectangle(well,509,88,45,17);
-                g.DrawRectangle(edge,509,88,45,17);
-                for(int x=517;x<553;x+=7) g.DrawLine(edge,x,91,x,102);
-                g.DrawString("MODE",small,muted,531,73,format);
-                void Key(int x,int y,int idx,string label)
-                {
-                    g.FillEllipse(On(idx)?accent:well,x-13,y-13,26,26);
-                    g.DrawEllipse(edge,x-13,y-13,26,26);
-                    g.DrawString(label,small,On(idx)?well:ink,x,y,format);
-                }
-                Key(580,94,16,"H");
-                for(int i=0;i<6;i++) Key(435+i*29,126,8+i,MappingOptions.Keys[8+i]);
+        void DrawPanel(Graphics g)
+        {
+            g.FillPolygon(body,Shell);
+            g.DrawPolygon(edge,Shell);
+            g.DrawLines(inset,new[]{new Point(14,84),new Point(130,34),new Point(163,30),
+                new Point(484,30),new Point(517,34),new Point(633,84)});
+            g.DrawLines(inset,new[]{new Point(14,307),new Point(136,350),new Point(164,354),
+                new Point(482,354),new Point(510,350),new Point(633,307)});
+            g.FillRectangle(well,315,7,16,6);
+            g.FillRectangle(well,316,367,14,6);
+            g.DrawString("PG-SW056",small,muted,323,54,format);
 
-                // One physical strip. Bars show two shared X axes, never sensor cells.
-                g.FillRectangle(well,57,159,532,60);
-                g.DrawRectangle(edge,57,159,532,60);
-                g.DrawLine(inset,323,162,323,216);
-                for (int i=0; i<2; ++i)
-                {
-                    int x=190+i*266;
-                    g.DrawLine(edge,x,170,x,208);
-                    int offset=((i==0 ? input.LX : input.RX)-StockSlider.CenterX)*128/2048;
-                    if (input.Connected && offset!=0)
-                        g.FillRectangle(accent,x+Math.Min(0,offset),181,Math.Abs(offset),16);
-                }
 
-                for (int i=0;i<4;i++)
+            for (int i=14;i<16;i++)
+            {
+                g.FillEllipse(well,X(i)-35,78,70,70);
+                g.DrawEllipse(edge,X(i)-35,78,70,70);
+            }
+            g.FillPolygon(well,Cross);
+            g.DrawPolygon(edge,Cross);
+            // LED and the physical switch are landmarks only. No state is inferred.
+            g.DrawEllipse(edge,393,115,23,23);
+            g.DrawString("LED",small,muted,405,97,format);
+            g.FillRectangle(well,509,88,45,17);
+            g.DrawRectangle(edge,509,88,45,17);
+            for(int x=517;x<553;x+=7) g.DrawLine(edge,x,91,x,102);
+            g.DrawString("MODE",small,muted,531,73,format);
+
+            // Shared axes only, never inferred touch cells.
+            g.FillRectangle(well,57,159,532,60);
+            g.DrawRectangle(edge,57,159,532,60);
+            g.DrawLine(inset,323,162,323,216);
+            g.DrawLine(edge,190,170,190,208);
+            g.DrawLine(edge,456,170,456,208);
+            for (int i=0;i<18;i++)
+            {
+                if (i<4)
                 {
-                    int x=143+i*120;
-                    g.FillEllipse(well,x-58,229,116,116);
-                    g.DrawEllipse(edge,x-58,229,116,116);
-                    g.FillEllipse(On(i)?accent:body,x-50,237,100,100);
-                    g.DrawEllipse(inset,x-50,237,100,100);
-                    g.DrawString(MappingOptions.FaceLegends[i],letter,On(i)?well:ink,x,285,format);
+                    g.FillEllipse(well,X(i)-58,229,116,116);
+                    g.DrawEllipse(edge,X(i)-58,229,116,116);
                 }
+                if (i!=14 && i!=15) Key(g,i,false);
             }
         }
     }

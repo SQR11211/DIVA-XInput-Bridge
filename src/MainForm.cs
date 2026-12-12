@@ -17,11 +17,24 @@ namespace XInputBridge
             Muted=C(0xa7b5c5), Live=C(0x8bc53f), Selection=C(0x364c62), Warning=C(0xffbc78);
         static readonly string[] Modes = {"—","NORMAL","ARCADE"};
         readonly string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"settings.ini");
-        readonly Timer clock = new Timer { Interval=33 };
+        readonly Timer clock = new Timer();
         readonly NotifyIcon tray = new NotifyIcon { Icon=SystemIcons.Application,Text="DIVA XInput Bridge" };
         readonly Panel sidebar = new Panel { Dock=DockStyle.Left, BackColor=Side, AutoScroll=true };
-        readonly Panel page = new Panel { Dock=DockStyle.Fill, AutoScroll=true };
-        readonly List<Action<Snapshot>> refresh = new List<Action<Snapshot>>();
+        sealed class View : Panel
+        {
+            public Action<Snapshot> LiveInput, State, Numbers, Statistics, Packet;
+            public Action LeavePage;
+            public View() { Dock=DockStyle.Fill; AutoScroll=true; Visible=false; }
+        }
+        readonly View[] pages=new View[7];
+        readonly Button[] navigation=new Button[7];
+        View page;
+        long nextFrame,nextNumbers,nextStats,nextPacket;
+        Snapshot previous;
+        bool firstUpdate,wasRunning;
+        static readonly string[] LifeNames={"未連接","連接中","已連接","正在恢復","連線錯誤","正在結束"};
+        static void ShowText(Control c,string text) { if (c.Text!=text) c.Text=text; }
+        static void Tint(Control c,Color color) { if (c.ForeColor!=color) c.ForeColor=color; }
         readonly byte[] raw = new byte[64];
         readonly Font emphasis, heading, mono;
         readonly float scale;
@@ -39,7 +52,7 @@ namespace XInputBridge
         string[] Titles => T("總覽|按鍵配置|觸控滑條|輸入測試|設定|診斷|關於",
             "Overview|Button layout|Touch slider|Input test|Settings|Diagnostics|About").Split('|');
         string LifeText(Life life) => o.English ? life.ToString() :
-            new[]{"未連接","連接中","已連接","正在恢復","連線錯誤","正在結束"}[(int)life];
+            LifeNames[(int)life];
 
         public MainForm(string[] args, float testScale=0)
         {
@@ -62,7 +75,6 @@ namespace XInputBridge
             var work=Screen.FromControl(this).WorkingArea;
             if (testScale==0) Size=new Size(Math.Min(Width,work.Width),Math.Min(Height,work.Height));
             sidebar.Width=D(198);
-            Controls.Add(page);
             Controls.Add(sidebar);
             running=o.Auto && !offline;
             var initial=o.Copy();
@@ -84,14 +96,14 @@ namespace XInputBridge
                     clock.Stop();
                     if (o.Tray) { tray.Visible=true; Hide(); }
                 }
-                else if (Visible && !quitting) clock.Start();
+                else if (Visible && !quitting && !clock.Enabled) { RefreshNow(); clock.Start(); }
             };
         }
 
         internal Snapshot Current => bridge.Read();
         internal void Restore()
         {
-            Show(); WindowState=FormWindowState.Normal; Activate(); tray.Visible=false; clock.Start();
+            Show(); WindowState=FormWindowState.Normal; Activate(); tray.Visible=false; RefreshNow(); clock.Start();
         }
 
         public void Quit()
@@ -157,12 +169,14 @@ namespace XInputBridge
 
         void Save()
         {
+            bool hadError=configError!=null;
             bridge.Configure(o);
             Safe(()=>{
                 if (configError!=null && File.Exists(file))
                     File.Copy(file,file+"."+DateTime.Now.ToString("yyyyMMddHHmmss")+".bak");
                 o.Save(file);
                 configError=null;
+                if (hadError) BeginInvoke(new Action(()=>Rebuild(selection,true)));
             });
         }
 
@@ -196,6 +210,7 @@ namespace XInputBridge
             void LayoutColumns()
             {
                 int x=inset, width=row.Width-inset*2-gap*(controls.Length-1);
+                row.SuspendLayout();
                 for (int i=0;i<controls.Length;i++)
                 {
                     var c=controls[i];
@@ -204,7 +219,9 @@ namespace XInputBridge
                     c.SetBounds(x,(row.Height-high)/2,Math.Max(1,w),high);
                     x+=w+gap;
                 }
+                row.ResumeLayout(false);
             }
+            foreach (var c in controls) if (c is Label) c.BackColor=color;
             row.Controls.AddRange(controls);
             row.Resize+=(s,e)=>LayoutColumns();
             page.Controls.Add(row);
@@ -250,13 +267,10 @@ namespace XInputBridge
             return combo;
         }
 
-        internal void Navigate(int index)
+        void Sidebar()
         {
-            selection=index;
-            SuspendLayout(); page.SuspendLayout(); sidebar.SuspendLayout();
-            refresh.Clear();
-            Empty(page); Empty(sidebar);
-            page.AutoScrollPosition=Point.Empty;
+            sidebar.SuspendLayout();
+            Empty(sidebar);
             var title=LabelOf("DIVA  /  XInput",Ink,emphasis);
             title.SetBounds(D(22),D(14),D(166),D(36));
             sidebar.Controls.Add(title);
@@ -276,9 +290,9 @@ namespace XInputBridge
                 btn.SetBounds(D(10),D(y),D(178),D(41));
                 btn.TextAlign=ContentAlignment.MiddleLeft;
                 btn.Padding=new Padding(D(17),0,0,0);
-                btn.BackColor=i==index?Selection:Side;
-                btn.ForeColor=i==index?Blue:Ink;
-                btn.Font=i==index?emphasis:Font;
+                navigation[i]=btn;
+                btn.BackColor=Side;
+                btn.Font=Font;
                 sidebar.Controls.Add(btn);
                 y+=43+(i==3?14:0);
             }
@@ -290,6 +304,64 @@ namespace XInputBridge
             menu.Items.Add(T("顯示主視窗","Show"),null,(s,e)=>Restore());
             menu.Items.Add(T("結束","Quit"),null,(s,e)=>Quit());
             tray.ContextMenuStrip=menu;
+            sidebar.ResumeLayout();
+        }
+
+        void SelectButton(int index,bool active)
+        {
+            var b=navigation[index];
+            b.BackColor=active?Selection:Side;
+            b.ForeColor=active?Blue:Ink;
+            b.Font=active?emphasis:Font;
+        }
+
+        void Rebuild(int index,bool all=false)
+        {
+            for (int i=0;i<pages.Length;i++)
+            {
+                if (!all && i!=index) continue;
+                pages[i]?.Dispose();
+                pages[i]=null;
+            }
+            if (all) status=null;
+            Navigate(index);
+        }
+
+        internal void Navigate(int index)
+        {
+            if (page!=null && page==pages[index]) return;
+            SuspendLayout();
+            try
+            {
+                if (status==null) Sidebar();
+                if (page!=null && !page.IsDisposed)
+                {
+                    page.LeavePage?.Invoke();
+                    page.Hide();
+                    SelectButton(selection,false);
+                }
+                selection=index;
+                SelectButton(index,true);
+                if (pages[index]==null)
+                {
+                    page=pages[index]=new View { Size=new Size(ClientSize.Width-sidebar.Width,ClientSize.Height) };
+                    page.SuspendLayout();
+                    BuildPage(index);
+                    Controls.Add(page);
+                    page.BringToFront();
+                    page.ResumeLayout();
+                }
+                else page=pages[index];
+                page.Show();
+                clock.Interval=index==0 || index==2 || index==3 ? 16 : index==1 ? 33 : index==5 ? 100 : 200;
+                RefreshNow();
+            }
+            finally { ResumeLayout(); }
+        }
+
+        void BuildPage(int index)
+        {
+            var names=Titles;
             position=14;
             Band(48,Bg,null,LabelOf(names[index],Ink,heading));
             if (configError!=null) Line(T("設定載入失敗，已暫停自動啟動。","Profile error. Auto start paused. ")+configError,50,Warning);
@@ -304,23 +376,51 @@ namespace XInputBridge
                 case 6: About(); break;
             }
             page.AutoScrollMinSize=new Size(0,D(position+20));
-            sidebar.ResumeLayout(); page.ResumeLayout(); ResumeLayout();
+        }
+
+        void RefreshNow()
+        {
+            firstUpdate=true;
+            nextFrame=nextNumbers=nextStats=nextPacket=0;
             UpdateScreen();
+        }
+
+        static bool Due(long now,ref long next,int hz)
+        {
+            if (now<next) return false;
+            long step=Stopwatch.Frequency/hz;
+            next=next==0 || now-next>=step ? now+step : next+step;
+            return true;
         }
 
         void UpdateScreen()
         {
-            var s=bridge.Read(selection==5?raw:null);
-            status.Text="●  "+(running?LifeText(s.Life):T("已停止","Stopped"));
-            status.ForeColor=s.Life==Life.Connected?Live:s.Life==Life.Error?Warning:Muted;
-            foreach (var f in refresh) f(s);
+            if (quitting || WindowState==FormWindowState.Minimized) return;
+            long now=Stopwatch.GetTimestamp();
+            bool packet=page.Packet!=null && Due(now,ref nextPacket,10);
+            var s=bridge.Read(packet?raw:null);
+            bool changed=firstUpdate || wasRunning!=running || s.Life!=previous.Life;
+            if (changed)
+            {
+                ShowText(status,"●  "+(running?LifeText(s.Life):T("已停止","Stopped")));
+                Tint(status,s.Life==Life.Connected?Live:s.Life==Life.Error?Warning:Muted);
+            }
+            if (changed || s.Usb!=previous.Usb || s.Target!=previous.Target || s.Error!=previous.Error)
+                page.State?.Invoke(s);
+            if (page.LiveInput!=null && Due(now,ref nextFrame,60)) page.LiveInput(s);
+            if (page.Numbers!=null && Due(now,ref nextNumbers,25)) page.Numbers(s);
+            if (packet) page.Packet(s);
+            if (page.Statistics!=null && Due(now,ref nextStats,4)) page.Statistics(s);
+            previous=s;
+            wasRunning=running;
+            firstUpdate=false;
         }
 
         void Pad(int h)
         {
             var pad=new PadView(o);
             Band(h,Well,null,pad);
-            if (!noPaint) refresh.Add(s=>pad.UpdatePad(s.Input));
+            if (!noPaint) page.LiveInput=s=>pad.UpdatePad(s.Input);
         }
 
         string Rate(Snapshot s) => s.Hz>0 ? s.Hz.ToString("F1")+" Hz" : "—";
@@ -335,20 +435,21 @@ namespace XInputBridge
             var x=Value(T("虛擬控制器","Virtual controller"));
             var driver=Value(T("輸出驅動","Output driver"));
             var mode=Value(T("滑條  ·  手動標記","Slider  ·  manual label"));
-            mode.Text="Stock   /   "+Modes[o.Mode];
             var hz=Value(T("HID 回報率","HID report rate"));
             var detail=LabelOf("",Warning);
             Band(48,Bg,null,detail);
-            refresh.Add(s=>{
-                action.Text=running?T("停止轉譯","Stop"):T("啟動轉譯","Start");
-                usb.Text=s.Usb ? "057E:2009   /   Switch HID" : T("未連接","Disconnected");
-                usb.ForeColor=s.Usb?Live:Muted;
-                x.Text=s.Target?"Xbox 360   /   XInput":monitor?T("僅監視","Monitor only"):T("未掛載","Not attached");
-                driver.Text="ViGEmBus   /   "+(s.Target?T("已連線","Connected"):T("未連線","Offline"));
-                hz.Text=Rate(s);
-                detail.ForeColor=s.Error==null?Muted:Warning;
-                detail.Text=s.Error??T("若遊戲重複輸入，請停用該遊戲的 Steam Input。","For duplicate inputs, disable Steam Input for this game.");
-            });
+            page.State=s=>{
+                ShowText(mode,"Stock   /   "+Modes[o.Mode]);
+                ShowText(action,running?T("停止轉譯","Stop"):T("啟動轉譯","Start"));
+                ShowText(usb,s.Usb ? "057E:2009   /   Switch HID" : T("未連接","Disconnected"));
+                Tint(usb,s.Usb?Live:Muted);
+                ShowText(x,s.Target?"Xbox 360   /   XInput":monitor?T("僅監視","Monitor only"):T("未掛載","Not attached"));
+                ShowText(driver,"ViGEmBus   /   "+(s.Target?T("已連線","Connected"):T("未連線","Offline")));
+                Tint(detail,s.Error==null?Muted:Warning);
+                ShowText(detail,s.Error??T("若遊戲重複輸入，請停用該遊戲的 Steam Input。","For duplicate inputs, disable Steam Input for this game."));
+            };
+            double rate=-1;
+            page.Statistics=s=>{ if (rate!=s.Hz) { rate=s.Hz; ShowText(hz,Rate(s)); } };
         }
 
         void ProfileFile(bool save)
@@ -359,7 +460,7 @@ namespace XInputBridge
                 dialog.FileName="DIVA.ini";
                 if (dialog.ShowDialog(this)!=DialogResult.OK) return;
                 if (save) o.Save(dialog.FileName);
-                else { o=MappingOptions.Load(dialog.FileName); Save(); Navigate(1); }
+                else { o=MappingOptions.Load(dialog.FileName); Save(); Rebuild(1,true); }
             }
         }
 
@@ -367,12 +468,18 @@ namespace XInputBridge
         void LayoutPage()
         {
             var standard=new MappingOptions();
-            bool custom=!standard.Map.SequenceEqual(o.Map) || !standard.Bits.SequenceEqual(o.Bits);
-            Line((custom?T("自訂","Custom"):T("預設","Default"))+T("   /   如需更改來源，選擇辨識後，單獨按下並放開該鍵。",
-                "   /   To change a source, choose Learn, press one key and release."),42);
+            var profile=LabelOf("",Muted);
+            void UpdateName()
+            {
+                bool custom=!standard.Map.SequenceEqual(o.Map) || !standard.Bits.SequenceEqual(o.Bits);
+                ShowText(profile,(custom?T("自訂","Custom"):T("預設","Default"))+T("   /   如需更改來源，選擇辨識後，單獨按下並放開該鍵。",
+                    "   /   To change a source, choose Learn, press one key and release."));
+            }
+            UpdateName();
+            Band(42,Bg,null,profile);
             Actions(ButtonOf(T("交換 ○ / ×","Swap ○ / ×"),()=>{
-                int a=o.Map[2]; o.Map[2]=o.Map[3]; o.Map[3]=a; Save(); Navigate(1);
-            }),ButtonOf(T("還原預設","Reset keys"),()=>{o.Bits=standard.Bits;o.Map=standard.Map;Save();Navigate(1);}),
+                int a=o.Map[2]; o.Map[2]=o.Map[3]; o.Map[3]=a; Save(); Rebuild(1);
+            }),ButtonOf(T("還原預設","Reset keys"),()=>{o.Bits=standard.Bits;o.Map=standard.Map;Save();Rebuild(1);}),
             ButtonOf(T("匯入","Import"),()=>ProfileFile(false)),ButtonOf(T("匯出","Export"),()=>ProfileFile(true)));
             int learning=-1;
             long cycle=0,session=0;
@@ -380,6 +487,24 @@ namespace XInputBridge
             Band(38,Bg,null,prompt);
             var keys=new List<Label>();
             var learn=new List<Button>();
+            // One keyboard-accessible menu instead of creating 18 native combo boxes.
+            var targets=new ContextMenuStrip { ShowImageMargin=false, ShowCheckMargin=true, Font=Font };
+            page.Disposed+=(s,e)=>targets.Dispose();
+            var choices=new Button[o.Bits.Length];
+            int editing=-1;
+            for(int i=0;i<MappingOptions.Targets.Length;i++)
+            {
+                int target=i;
+                targets.Items.Add(MappingOptions.Targets[i],null,(s,e)=>Safe(()=>{
+                    if (editing<0 || o.Map[editing]==target) return;
+                    o.Map[editing]=target;
+                    ShowText(choices[editing],MappingOptions.Targets[target]);
+                    Save();
+                    UpdateName();
+                    Tint(prompt,Live);
+                    ShowText(prompt,T("已套用自訂配置","Custom mapping applied"));
+                }));
+            }
             int[] widths={23,23,30};
             Band(36,Well,widths,LabelOf(T("實體鍵","Button"),Muted),LabelOf("HID",Muted),LabelOf("XInput",Muted),LabelOf(T("來源","Source"),Muted));
             for(int i=0;i<o.Bits.Length;i++)
@@ -393,23 +518,45 @@ namespace XInputBridge
                     cycle=snap.Cycle; session=snap.Session;
                 });
                 learn.Add(detect);
-                var combo=Choice(MappingOptions.Targets,o.Map[k],v=>{o.Map[k]=v;Save();prompt.ForeColor=Live;prompt.Text=T("已套用自訂配置","Custom mapping applied");});
+                var combo=choices[k]=ButtonOf(MappingOptions.Targets[o.Map[k]],()=>{
+                    editing=k;
+                    for(int j=0;j<targets.Items.Count;j++)
+                        ((ToolStripMenuItem)targets.Items[j]).Checked=j==o.Map[k];
+                    targets.MinimumSize=new Size(choices[k].Width,0);
+                    targets.Show(choices[k],0,choices[k].Height);
+                });
+                combo.AccessibleName=MappingOptions.PhysicalLabel(k)+"  XInput";
+                combo.Font=Font;
+                combo.BackColor=Well;
+                combo.TextAlign=ContentAlignment.MiddleLeft;
+                combo.Padding=new Padding(D(7),0,D(16),0);
+                combo.Paint+=(sender,e)=>TextRenderer.DrawText(e.Graphics,"▾",Font,combo.ClientRectangle,Blue,
+                    TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+                combo.KeyDown+=(sender,e)=>{
+                    if (e.KeyCode==Keys.Down || e.KeyCode==Keys.F4) { combo.PerformClick(); e.Handled=true; }
+                };
                 Band(44,Row,widths,name,LabelOf(Bit(o.Bits[k]),Muted,mono),combo,detect);
             }
-            refresh.Add(s=>{
+            int shown=-2;
+            page.LeavePage=()=>{learning=-1; shown=-2; Tint(prompt,Blue);};
+            page.LiveInput=s=>{
                 if (!s.Input.Connected || session!=s.Session) learning=-1;
-                for(int k=0;k<keys.Count;k++)
-                {
-                    keys[k].ForeColor=s.Input.Held(o.Bits[k])?Live:Ink;
-                    learn[k].Enabled=s.Input.Connected;
-                    learn[k].Text=learning==k?T("取消","Cancel"):T("辨識","Learn");
-                }
+                bool update=firstUpdate || shown!=learning || previous.Input.Connected!=s.Input.Connected || previous.Usb!=s.Usb;
+                if (update || previous.Input.Buttons!=s.Input.Buttons)
+                    for(int k=0;k<keys.Count;k++)
+                    {
+                        Tint(keys[k],s.Input.Held(o.Bits[k])?Live:Ink);
+                        if (!update) continue;
+                        if (learn[k].Enabled!=s.Input.Connected) learn[k].Enabled=s.Input.Connected;
+                        ShowText(learn[k],learning==k?T("取消","Cancel"):T("辨識","Learn"));
+                    }
+                shown=learning;
                 if (learning<0)
                 {
-                    if (prompt.ForeColor==Blue) prompt.Text=s.Usb ? T("選擇要辨識的按鍵","Select a key to learn") : T("請先連接控制器","Connect the controller first");
+                    if (update && prompt.ForeColor==Blue) ShowText(prompt,s.Usb ? T("選擇要辨識的按鍵","Select a key to learn") : T("請先連接控制器","Connect the controller first"));
                     return;
                 }
-                prompt.Text=T("請按下並放開  ","Press and release  ")+MappingOptions.PhysicalLabel(learning);
+                if (update) ShowText(prompt,T("請按下並放開  ","Press and release  ")+MappingOptions.PhysicalLabel(learning));
                 if (s.Cycle==cycle) return;
                 int index=learning;
                 learning=-1;
@@ -424,9 +571,9 @@ namespace XInputBridge
                         bridge.Note(Modes[o.Mode]+"  "+MappingOptions.PhysicalLabel(index)+"  0x30 "+Bit(s.Released)+"  0→1→0");
                         Save();
                     }
-                    Navigate(1);
+                    Rebuild(1);
                 }));
-            });
+            };
         }
 
         void Axes()
@@ -434,11 +581,17 @@ namespace XInputBridge
             var rawAxes=Value(T("原始軸  L / R","Raw axes  L / R"));
             var output=Value(T("輸出軸  L / R","Output axes  L / R"));
             rawAxes.Font=output.Font=mono;
-            refresh.Add(s=>{
+            Snapshot last=default;
+            page.Numbers=s=>{
                 var a=s.Input; var b=s.Output;
-                rawAxes.Text=a.Connected?$"{a.LX,4} {a.LY,4}   /  {a.RX,4} {a.RY,4}":"—";
-                output.Text=s.Target?$"{b.sThumbLX,6} {b.sThumbLY,6} / {b.sThumbRX,6} {b.sThumbRY,6}":"—";
-            });
+                var p=last.Input; var q=last.Output;
+                if (firstUpdate || a.Connected!=p.Connected || a.LX!=p.LX || a.LY!=p.LY || a.RX!=p.RX || a.RY!=p.RY)
+                    ShowText(rawAxes,a.Connected?$"{a.LX,4} {a.LY,4}   /  {a.RX,4} {a.RY,4}":"—");
+                if (firstUpdate || s.Target!=last.Target || b.sThumbLX!=q.sThumbLX || b.sThumbLY!=q.sThumbLY ||
+                    b.sThumbRX!=q.sThumbRX || b.sThumbRY!=q.sThumbRY)
+                    ShowText(output,s.Target?$"{b.sThumbLX,6} {b.sThumbLY,6} / {b.sThumbRX,6} {b.sThumbRY,6}":"—");
+                last=s;
+            };
         }
 
         void Slider()
@@ -477,18 +630,38 @@ namespace XInputBridge
                 labels.AddRange(cells);
                 Band(38,Row,new[]{16,16,16,16,16},cells);
             }
-            refresh.Add(s=>{
-                string Show(IEnumerable<string> names)
+            Snapshot last=default;
+            var names=new List<string>(24);
+            var physical=Enumerable.Range(0,o.Bits.Length).Select(MappingOptions.PhysicalLabel).ToArray();
+            var bits=Enumerable.Range(0,24).Select(Bit).ToArray();
+            string Summary() => names.Count==0?T("全部放開","Released"):string.Join("   ",names);
+            page.Numbers+=s=>{
+                if (firstUpdate || last.Input.Buttons!=s.Input.Buttons || last.Input.Connected!=s.Input.Connected)
                 {
-                    var str=string.Join("   ",names);
-                    return str==""?T("全部放開","Released"):str;
+                    names.Clear();
+                    for(int i=0;i<labels.Count;i++)
+                    {
+                        bool held=s.Input.Held(o.Bits[i]);
+                        Tint(labels[i],held?Live:Muted);
+                        if (held) names.Add(physical[i]);
+                    }
+                    ShowText(pressed,s.Input.Connected?Summary():"—");
+                    names.Clear();
+                    for(int i=0;i<bits.Length;i++) if(s.Input.Held(i)) names.Add(bits[i]);
+                    ShowText(parsed,s.Input.Connected?Summary():"—");
                 }
-                for(int i=0;i<labels.Count;i++) labels[i].ForeColor=s.Input.Held(o.Bits[i])?Live:Muted;
-                pressed.Text=s.Input.Connected?Show(Enumerable.Range(0,o.Bits.Length).Where(i=>s.Input.Held(o.Bits[i])).Select(MappingOptions.PhysicalLabel)):"—";
-                parsed.Text=s.Input.Connected?Show(Enumerable.Range(0,24).Where(s.Input.Held).Select(Bit)):"—";
-                sent.Text=s.Target?Show(MappingOptions.Targets.Where((k,i)=>Mapper.Active(s.Output,i))):"—";
-                recent.Text=s.Cycle==0?"—":Bit(s.Released)+"   ·   #"+s.Cycle;
-            });
+                var a=s.Output; var b=last.Output;
+                if (firstUpdate || last.Target!=s.Target || a.wButtons!=b.wButtons ||
+                    a.bLeftTrigger!=b.bLeftTrigger || a.bRightTrigger!=b.bRightTrigger)
+                {
+                    names.Clear();
+                    for(int i=0;i<MappingOptions.Targets.Length;i++)
+                        if(Mapper.Active(a,i)) names.Add(MappingOptions.Targets[i]);
+                    ShowText(sent,s.Target?Summary():"—");
+                }
+                if (firstUpdate || s.Cycle!=last.Cycle) ShowText(recent,s.Cycle==0?"—":Bit(s.Released)+"   ·   #"+s.Cycle);
+                last=s;
+            };
         }
 
         const string RunKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -510,12 +683,12 @@ namespace XInputBridge
                             else if ((string)key.GetValue(Text)==Startup) key.DeleteValue(Text,false);
                         }
                     }
-                    finally { BeginInvoke(new Action(()=>Navigate(4))); }
+                    finally { BeginInvoke(new Action(()=>Rebuild(4))); }
                 });
             });
             Band(46,Row,new[]{45},LabelOf(T("介面語言","Language"),Ink),
                 Choice(new[]{"繁體中文","English"},o.English?1:0,v=>{
-                    o.English=v==1; Save(); BeginInvoke(new Action(()=>Navigate(4)));
+                    o.English=v==1; Save(); BeginInvoke(new Action(()=>Rebuild(4,true)));
                 }));
             Section(T("輸出後端","Output backend"));
             Value(T("虛擬手把","Virtual gamepad")).Text="ViGEmBus   /   Xbox 360";
@@ -557,31 +730,61 @@ namespace XInputBridge
             var log=new TextBox { Multiline=true, ReadOnly=true, BorderStyle=BorderStyle.None,
                 BackColor=Well, ForeColor=Ink, ScrollBars=ScrollBars.Vertical,Font=mono };
             Band(175,Well,null,log);
-            int tick=0;
-            refresh.Add(s=>{
-                if (tick++%3!=0) return;
-                info.Text=s.Length==0?"—":"0x"+raw[0].ToString("X2")+"   /   "+s.Length+"   /   "+Rate(s);
-                counts.Text=$"{s.Good}   /   {s.Replies}   /   {s.Bad}";
-                latency.Text=s.Target && s.Input.Connected?s.Milliseconds.ToString("F4")+" ms":"—";
-                hex.Text=string.Join(Environment.NewLine,Enumerable.Range(0,(s.Length+15)/16)
-                    .Select(i=>BitConverter.ToString(raw,i*16,Math.Min(16,s.Length-i*16)).Replace('-',' ')));
+            int length=-1,revision=-1;
+            var previousRaw=new byte[64];
+            var digits=new char[64*3+4];
+            const string alphabet="0123456789ABCDEF";
+            page.Packet=s=>{
+                bool changed=length!=s.Length;
+                for (int i=0;!changed && i<s.Length;i++) changed=previousRaw[i]!=raw[i];
+                if (!changed) return;
+                int at=0;
+                length=s.Length;
+                for (int i=0;i<length;i++)
+                {
+                    if (i>0 && i%16==0) { digits[at++]='\r'; digits[at++]='\n'; }
+                    else if (i>0) digits[at++]=' ';
+                    byte b=previousRaw[i]=raw[i];
+                    digits[at++]=alphabet[b>>4];
+                    digits[at++]=alphabet[b&15];
+                }
+                ShowText(hex,new string(digits,0,at));
+            };
+            Snapshot last=default;
+            byte id=0;
+            page.Statistics=s=>{
+                if (firstUpdate || length!=last.Length || id!=raw[0] || last.Hz!=s.Hz)
+                    ShowText(info,length==0?"—":"0x"+raw[0].ToString("X2")+"   /   "+length+"   /   "+Rate(s));
+                if (firstUpdate || last.Good!=s.Good || last.Replies!=s.Replies || last.Bad!=s.Bad)
+                    ShowText(counts,$"{s.Good}   /   {s.Replies}   /   {s.Bad}");
+                if (firstUpdate || last.Target!=s.Target || last.Input.Connected!=s.Input.Connected || last.Milliseconds!=s.Milliseconds)
+                    ShowText(latency,s.Target && s.Input.Connected?s.Milliseconds.ToString("F4")+" ms":"—");
+                last=s;
+                last.Length=length;
+                id=raw[0];
                 int n=bridge.Recorded;
-                record.Enabled=n>=0 || pending!=null || s.Usb;
-                record.Text=pending!=null?T("儲存 CSV","Save CSV"):n<0?T("開始擷取","Record HID"):T("停止並儲存  ","Stop and save  ")+n;
+                bool enabled=n>=0 || pending!=null || s.Usb;
+                if (record.Enabled!=enabled) record.Enabled=enabled;
+                ShowText(record,pending!=null?T("儲存 CSV","Save CSV"):n<0?T("開始擷取","Record HID"):T("停止並儲存  ","Stop and save  ")+n);
+                int current=bridge.LogRevision;
+                if (current==revision) return;
+                revision=current;
                 string history=bridge.Log;
-                if (history!=log.Text) { log.Text=history; log.SelectionStart=history.Length; log.ScrollToCaret(); }
-            });
+                log.Text=history;
+                log.SelectionStart=history.Length;
+                log.ScrollToCaret();
+            };
         }
 
         void About()
         {
-            Section("DIVA XInput Bridge   /   v1.0.0-rc.3");
+            Section("DIVA XInput Bridge   /   v1.0.0-rc.3.ui-beta.1");
             Line(T("Project DIVA 專用 Windows x64 控制器轉譯工具。",
                 "Windows x64 controller bridge for Project DIVA."));
             Value(T("目標機型","Target model")).Text="iPega PG-SW056";
             Value(T("主機板","Board")).Text="BM-945(SW056)-V1.1";
             Value(T("執行環境","Runtime")).Text=".NET Framework 4.8   /   WinForms";
-            Section(T("驗收版本","Release candidate"));
+            Section(T("介面測試版","UI Beta"));
             Line(T("PG-SW056 按鍵已實測，遊戲相容性仍待驗證。",
                 "PG-SW056 buttons verified. Game compatibility testing pending."),56);
             Line(T("本程式與硬體及遊戲廠商無隸屬關係。第三方資訊請參閱隨附聲明。",
