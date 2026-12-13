@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -266,12 +266,208 @@ class Tests
         o.Bind(0,3);
         o.Map[0] = 1;
         string path = "out/test.ini";
+        o.Japanese=true;
         o.Save(path); o.Save(path);
         var copy = MappingOptions.Load(path);
-        Assert(copy.Map[0] == 1 && copy.Bits[0] == 3 && copy.Bits[3] == 1, "profile");
+        Assert(copy.Japanese && !copy.English && copy.Map[0] == 1 && copy.Bits[0] == 3 && copy.Bits[3] == 1, "profile");
         File.AppendAllText(path,"Deadzone=NaN");
         try { MappingOptions.Load(path); throw new Exception("invalid accepted"); }
         catch (ArgumentException) { }
+
+        // Backward compatibility: loading a v1.0.0 settings.ini without Slider* keys must succeed with Stock default.
+        string legacyPath = "out/test-legacy.ini";
+        File.WriteAllLines(legacyPath, new[] {
+            "Format=1", "Bits=" + string.Join(",", new MappingOptions().Bits),
+            "Map=" + string.Join(",", new MappingOptions().Map),
+            "Deadzone=0.08", "InvertY=False", "SwapSticks=False",
+            "SliderToRightStick=True", "TriggerFromZLZR=True",
+            "Auto=True", "Tray=True", "Reconnect=True", "English=False", "Mode=1"
+        });
+        var legacy = MappingOptions.Load(legacyPath);
+        Assert(legacy.SliderMode == 0 && legacy.SliderTriggerPct == 12 &&
+            legacy.SliderReversalPct == 12 && legacy.SliderHoldMs == 90 &&
+            legacy.SliderCenterBridge, "legacy v1.0.0 profile defaults");
+
+        var enhancedOpt = new MappingOptions {
+            SliderMode = 1, SliderTriggerPct = 10, SliderReversalPct = 20,
+            SliderHoldMs = 130, SliderMinPulseMs = 24, SliderGlitchFrames = 2,
+            SliderOutputPct = 90, SliderCenterBridge = false
+        };
+        string enhPath = "out/test-enhanced.ini";
+        enhancedOpt.Save(enhPath);
+        var loadedEnh = MappingOptions.Load(enhPath);
+        Assert(loadedEnh.SliderMode == 1 && loadedEnh.SliderTriggerPct == 10 &&
+            loadedEnh.SliderReversalPct == 20 && loadedEnh.SliderHoldMs == 130 &&
+            loadedEnh.SliderMinPulseMs == 24 && loadedEnh.SliderGlitchFrames == 2 &&
+            loadedEnh.SliderOutputPct == 90 && !loadedEnh.SliderCenterBridge, "enhanced profile roundtrip");
+    }
+
+    static SwitchProState SliderState(int lx, int rx, int ly = 2032, int ry = 2032) =>
+        new SwitchProState { Connected = true, LX = lx, LY = ly, RX = rx, RY = ry };
+
+    static void EnhancedSliderTests()
+    {
+        // 1. Stock parity: SliderMode=0 must match StockSlider bit-for-bit.
+        var stockOpt = new MappingOptions { SliderMode = 0 };
+        var slider = new EnhancedSlider();
+        foreach (int lx in new[] { 0, 752, 2048, 3312, 4080 })
+        foreach (int rx in new[] { 0, 1264, 2048, 3824, 4080 })
+        {
+            var st = SliderState(lx, rx);
+            var expected = Mapper.Map(st, stockOpt);
+            var actual = Mapper.Map(st, stockOpt, slider, 8.0);
+            Assert(actual.Equals(expected), "stock parity");
+        }
+
+        // 2. NORMAL mode: touch without movement & stationary hold must stay neutral.
+        var normOpt = new MappingOptions { SliderMode = (int)SliderAlgorithm.EnhancedNormal };
+        slider.Reset();
+        foreach (int pos in new[] { 0, 1776, 4080 })
+        {
+            slider.Reset();
+            for (int i = 0; i < 40; i++)
+            {
+                var r = Mapper.Map(SliderState(pos, 2048), normOpt, slider, 8.0);
+                Assert(r.sThumbLX == 0 && r.sThumbRX == 0, "normal stationary touch neutral at " + pos);
+            }
+            Assert(slider.Telemetry.LeftState == SliderSideState.Touched, "touched state");
+        }
+
+        // 3. NORMAL mode: edge tap and liftoff bounce (0 -> 1008 -> 2048) must NOT trigger false right slide.
+        slider.Reset();
+        for (int i = 0; i < 10; i++) Assert(Mapper.Map(SliderState(0, 2048), normOpt, slider, 8.0).sThumbLX == 0, "edge tap down");
+        for (int i = 0; i < 6; i++) Assert(Mapper.Map(SliderState(1008, 2048), normOpt, slider, 8.0).sThumbLX == 0, "edge liftoff bounce ignored");
+        Assert(Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0).sThumbLX == 0, "edge liftoff release");
+
+        // 4. NORMAL mode: full left-to-right sweep across center handoff, then liftoff.
+        slider.Reset();
+        int[] sweep = { 0, 752, 1264, 1776, 2288, 2800, 3312, 3824, 4080 };
+        bool sawRightL = false, sawBridgeR = false;
+        foreach (int p in sweep)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                var r = Mapper.Map(SliderState(p, 2048), normOpt, slider, 8.0);
+                if (p >= 752) { Assert(r.sThumbLX == 32767, "normal right sweep L at " + p); sawRightL = true; }
+            }
+        }
+        // Cross center into RX=240 while LX=4080
+        var cross = Mapper.Map(SliderState(4080, 240), normOpt, slider, 8.0);
+        Assert(cross.sThumbLX == 32767 && cross.sThumbRX == 32767 && slider.Telemetry.CenterBridged, "center bridge L->R");
+        sawBridgeR = true;
+        // Release L, continue R
+        foreach (int p in new[] { 752, 1264, 2288, 3312, 4080 })
+        {
+            var r = Mapper.Map(SliderState(2048, p), normOpt, slider, 8.0);
+            Assert(r.sThumbRX == 32767, "normal right sweep R at " + p);
+        }
+        Assert(sawRightL && sawBridgeR, "normal sweep complete");
+        // Stop and hold stationary > HoldMs -> must return to neutral cleanly.
+        for (int i = 0; i < 20; i++) Mapper.Map(SliderState(2048, 4080), normOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(2048, 4080), normOpt, slider, 8.0).sThumbRX == 0, "stationary stop neutral");
+
+        // 5. NORMAL mode: right-to-left sweep ending in edge liftoff bounce (0 -> 1008 -> 2048) must NOT reverse.
+        slider.Reset();
+        foreach (int p in new[] { 3824, 3312, 2800, 1776, 752, 0 })
+        {
+            for (int k = 0; k < 3; k++) Mapper.Map(SliderState(p, 2048), normOpt, slider, 8.0);
+        }
+        Assert(Mapper.Map(SliderState(0, 2048), normOpt, slider, 8.0).sThumbLX == -32767, "leftward active at edge");
+        for (int k = 0; k < 5; k++)
+            Assert(Mapper.Map(SliderState(1008, 2048), normOpt, slider, 8.0).sThumbLX <= 0, "no false right on liftoff bounce");
+        for (int k = 0; k < 6; k++) Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0).sThumbLX == 0, "clean neutral after liftoff");
+
+        // 6. NORMAL mode: rapid mid-bar reversal (> then <) and single-packet wrap glitch rejection.
+        slider.Reset();
+        Mapper.Map(SliderState(1264, 2048), normOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(1776, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "start right");
+        // Single-packet impossible jump 1776 -> 4080 (>2200) ignored
+        int beforeGlitch = slider.Telemetry.GlitchesFiltered;
+        Assert(Mapper.Map(SliderState(4080, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "wrap glitch ignored");
+        Assert(slider.Telemetry.GlitchesFiltered == beforeGlitch + 1, "wrap glitch counted");
+        // Rapid reversal back to 1264
+        Assert(Mapper.Map(SliderState(1264, 2048), normOpt, slider, 8.0).sThumbLX == -32767, "rapid reversal left");
+
+        // 6b. NORMAL mode: continuous non-lifting > < > < zig-zag at 3824<->4080, 0<->752, and center seam.
+        slider.Reset();
+        Mapper.Map(SliderState(3312, 2048), normOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(3824, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "zig-zag right 1");
+        Assert(Mapper.Map(SliderState(4080, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "zig-zag right edge");
+        // Single 256-unit step back 4080 -> 3824 must reverse immediately without lifting!
+        Assert(Mapper.Map(SliderState(3824, 2048), normOpt, slider, 8.0).sThumbLX == -32767, "zig-zag instant left from 4080");
+        Assert(Mapper.Map(SliderState(4080, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "zig-zag instant right back to 4080");
+        // Outer left edge 0 -> 752 must also reverse immediately without lifting!
+        slider.Reset();
+        Mapper.Map(SliderState(752, 2048), normOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(0, 2048), normOpt, slider, 8.0).sThumbLX == -32767, "outer left edge");
+        Assert(Mapper.Map(SliderState(752, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "outer left instant reverse");
+        // Center seam straddle reversal: LX=4080 + RX=240 bridged right, then LX reverses 4080->3824 must clear RX stale +32767!
+        slider.Reset();
+        Mapper.Map(SliderState(3312, 2048), normOpt, slider, 8.0);
+        Mapper.Map(SliderState(4080, 2048), normOpt, slider, 8.0);
+        var bridgedCross = Mapper.Map(SliderState(4080, 240), normOpt, slider, 8.0);
+        Assert(bridgedCross.sThumbLX == 32767 && bridgedCross.sThumbRX == 32767, "straddle bridged right");
+        var straddleRev = Mapper.Map(SliderState(3824, 240), normOpt, slider, 8.0);
+        Assert(straddleRev.sThumbLX == -32767 && straddleRev.sThumbRX == 0, "straddle reversal cancels stale opposite half");
+
+        // 7. NORMAL mode: independent double slides (inward ><, outward <>, parallel >>).
+        slider.Reset();
+        Mapper.Map(SliderState(1264, 2800), normOpt, slider, 8.0);
+        var inward = Mapper.Map(SliderState(1776, 2288), normOpt, slider, 8.0);
+        Assert(inward.sThumbLX == 32767 && inward.sThumbRX == -32767, "double slide inward");
+        var outward = Mapper.Map(SliderState(1264, 2800), normOpt, slider, 8.0);
+        Assert(outward.sThumbLX == -32767 && outward.sThumbRX == 32767, "double slide outward");
+
+        // 8. NORMAL mode: ultra-short flick guaranteed MinPulseMs, and disconnect resets immediately.
+        slider.Reset();
+        Mapper.Map(SliderState(1264, 2048), normOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(1776, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "short flick trigger");
+        // Lift immediately: must stay active for MinPulseMs (32ms) then drop to 0
+        Assert(Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "min pulse frame 1");
+        Assert(Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "min pulse frame 2");
+        Assert(Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0).sThumbLX == 32767, "min pulse frame 3");
+        Assert(Mapper.Map(SliderState(2048, 2048), normOpt, slider, 8.0).sThumbLX == 0, "min pulse ends cleanly");
+        // Disconnect mid-slide must immediately return 0
+        Mapper.Map(SliderState(1264, 2048), normOpt, slider, 8.0);
+        Mapper.Map(SliderState(1776, 2048), normOpt, slider, 8.0);
+        Assert(Mapper.Map(default, normOpt, slider, 8.0).Equals(default(XUSB_REPORT)), "disconnect neutral");
+
+        // 9. Physical stick coexistence (LY != 2032 passes stick through directly).
+        slider.Reset();
+        var stickTilt = Mapper.Map(SliderState(4080, 2048, 4080, 2032), normOpt, slider, 8.0);
+        Assert(stickTilt.sThumbLY > 20000 && stickTilt.sThumbLX > 20000 &&
+            slider.Telemetry.LeftState == SliderSideState.StickPass, "physical stick passthrough");
+
+        // 10. ARCADE mode: initial extreme touch-down spike suppressed, first step boosted, mid-slide 0x_F glitch filtered,
+        // and non-lifting ladder step-down reversal (+3 -> +2 -> +1 -> 0) flips immediately without waiting to cross 2048!
+        var arcOpt = new MappingOptions { SliderMode = (int)SliderAlgorithm.EnhancedArcade };
+        slider.Reset();
+        // Touch-down spike: 4 frames of LX=0 straight from idle -> suppressed!
+        for (int i = 0; i < 4; i++)
+            Assert(Mapper.Map(SliderState(0, 2048), arcOpt, slider, 8.0).sThumbLX == 0, "arcade edge spike suppressed");
+        // First rightward step 2640 (+592) -> immediate full +32767!
+        Assert(Mapper.Map(SliderState(2640, 2048), arcOpt, slider, 8.0).sThumbLX == 32767, "arcade first step boost");
+        // 2-frame mid-slide NORMAL-format 0x_F leak (1264 = 0x4F0) -> filtered out!
+        Assert(Mapper.Map(SliderState(1264, 2048), arcOpt, slider, 8.0).sThumbLX == 32767, "arcade glitch frame 1");
+        Assert(Mapper.Map(SliderState(1264, 2048), arcOpt, slider, 8.0).sThumbLX == 32767, "arcade glitch frame 2");
+        Assert(Mapper.Map(SliderState(3488, 2048), arcOpt, slider, 8.0).sThumbLX == 32767, "arcade step +2");
+        Assert(Mapper.Map(SliderState(4080, 2048), arcOpt, slider, 8.0).sThumbLX == 32767, "arcade clamp +3");
+        Assert(slider.Telemetry.GlitchesFiltered >= 2, "arcade glitches counted");
+        // Non-lifting reversal from +3 (4080) -> +2 (3488): STILL > 2048, must flip to -32767 after 3 confirm frames!
+        Mapper.Map(SliderState(3488, 2048), arcOpt, slider, 8.0);
+        Mapper.Map(SliderState(3488, 2048), arcOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(3488, 2048), arcOpt, slider, 8.0).sThumbLX == -32767, "arcade non-lifting ladder reversal");
+        // Continue stepping down +2 -> +1 (2640) -> 0 (2048) stays -32767!
+        Assert(Mapper.Map(SliderState(2640, 2048), arcOpt, slider, 8.0).sThumbLX == -32767, "arcade ladder step +1 keeps left");
+        Assert(Mapper.Map(SliderState(2048, 2048), arcOpt, slider, 8.0).sThumbLX == -32767, "arcade ladder step 0 bridges left");
+        // Immediate non-lifting reversal back RIGHT from 0 -> +1 (2640) after 3 confirm frames!
+        Mapper.Map(SliderState(2640, 2048), arcOpt, slider, 8.0);
+        Mapper.Map(SliderState(2640, 2048), arcOpt, slider, 8.0);
+        Assert(Mapper.Map(SliderState(2640, 2048), arcOpt, slider, 8.0).sThumbLX == 32767, "arcade non-lifting back right");
+        // Mode switch resets state cleanly with no stuck axis
+        var backToStock = new MappingOptions { SliderMode = 0 };
+        Assert(Mapper.Map(SliderState(2048, 2048), backToStock, slider, 8.0).Equals(default(XUSB_REPORT)), "mode switch neutral");
     }
 
     static void Bench()
@@ -341,7 +537,9 @@ class Tests
             if (args.Contains("--ui-live")) { UiLive(args.Contains("--power-events")); return 0; }
             if (args.Length==2 && (args[0]=="--replay" || args[0]=="--replay-idle-reconnect"))
             { Replay(args[1],args[0]=="--replay-idle-reconnect"); return 0; }
-            Core(); StartupReports(); Lifecycle(); Bench();
+            if (args.Length>=2 && args[0]=="--replay-slider")
+            { ReplaySlider(args[1], args.Length>=3 ? args[2] : "normal"); return 0; }
+            Core(); EnhancedSliderTests(); StartupReports(); Lifecycle(); Bench();
             Console.WriteLine("PASS " + checkedCount);
             if (args.Contains("--native")) Native();
             if (args.Contains("--live")) Live(args.Contains("--soak"));
@@ -493,6 +691,46 @@ class Tests
         Console.WriteLine($"Replay inputs={valid} non-input={rejected} button changes={edges} four-held={chord} idle={neutral} Y+={up} Y-={down}");
     }
 
+    static void ReplaySlider(string path, string modeName)
+    {
+        int alg = modeName.Equals("arcade", StringComparison.OrdinalIgnoreCase)
+            ? (int)SliderAlgorithm.EnhancedArcade
+            : modeName.Equals("stock", StringComparison.OrdinalIgnoreCase)
+            ? (int)SliderAlgorithm.Stock
+            : (int)SliderAlgorithm.EnhancedNormal;
+        var opt = new MappingOptions { SliderMode = alg };
+        var stream = new SessionReports();
+        var slider = new EnhancedSlider();
+        long lastUs = -1;
+        short prevL = 0, prevR = 0;
+        int valid = 0, transitions = 0;
+        foreach (var line in File.ReadLines(path).Skip(1))
+        {
+            var col = line.Split(',');
+            if (col.Length != 4) continue;
+            long t = long.Parse(col[0]);
+            double dtMs = lastUs < 0 ? 8.0 : (t - lastUs) / 1000.0;
+            if (lastUs >= 0 && t - lastUs > 150000) { stream = new SessionReports(); slider.Reset(); dtMs = 8.0; }
+            lastUs = t;
+            var data = col[3].Length == 0 ? Array.Empty<byte>() : col[3].Split('-').Select(h => Convert.ToByte(h, 16)).ToArray();
+            if (stream.Read(data, data.Length, (long)(t * (Stopwatch.Frequency / 1e6)), out var s) != ReportKind.Input)
+                continue;
+            var r = Mapper.Map(s, opt, slider, dtMs);
+            if (r.sThumbLX != prevL || r.sThumbRX != prevR)
+            {
+                if (Math.Abs(s.LY - 2032) <= 240 && Math.Abs(s.RY - 2032) <= 240)
+                {
+                    Console.WriteLine($"{t/1000.0,9:F1} ms  raw=({s.LX,4},{s.RX,4})  out=({r.sThumbLX,6},{r.sThumbRX,6})  state=({slider.Telemetry.LeftState},{slider.Telemetry.RightState})");
+                    transitions++;
+                }
+                prevL = r.sThumbLX;
+                prevR = r.sThumbRX;
+            }
+            valid++;
+        }
+        Console.WriteLine($"Slider replay [{(SliderAlgorithm)alg}] inputs={valid} transitions={transitions} glitchesFiltered={slider.Telemetry.GlitchesFiltered}");
+    }
+
     [DllImport("user32.dll", EntryPoint="SendMessageW", ExactSpelling=true)]
     static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -578,23 +816,28 @@ class Tests
             form.StartPosition=System.Windows.Forms.FormStartPosition.Manual;
             form.Location=new System.Drawing.Point(-8000,0);
             form.Show();
-            foreach (int width in new[]{1020,800})
+            foreach (var language in new[]{"zh","ja","en"})
             {
-                form.ClientSize=new System.Drawing.Size((int)(width*scale),(int)(706*scale));
-                for(int i=0;i<7;i++)
+                UiProfile.Language(form,language);
+                foreach (int width in new[]{1020,800})
                 {
-                    form.Navigate(i);
-                    System.Windows.Forms.Application.DoEvents();
-                    using(var bmp=new System.Drawing.Bitmap(form.Width,form.Height))
+                    form.ClientSize=new System.Drawing.Size((int)(width*scale),(int)(706*scale));
+                    for(int i=0;i<7;i++)
                     {
-                        form.DrawToBitmap(bmp,new System.Drawing.Rectangle(0,0,form.Width,form.Height));
-                        bmp.Save("out/ui-"+(int)(scale*100)+"-"+width+"-"+i+".png");
+                        form.Navigate(i);
+                        System.Windows.Forms.Application.DoEvents();
+                        using(var bmp=new System.Drawing.Bitmap(form.Width,form.Height))
+                        {
+                            form.DrawToBitmap(bmp,new System.Drawing.Rectangle(0,0,form.Width,form.Height));
+                            UiProfile.CheckFit(form);
+                            bmp.Save("out/ui-"+language+"-"+(int)(scale*100)+"-"+width+"-"+i+".png");
+                        }
                     }
                 }
             }
             form.Quit();
         }
-        Console.WriteLine("PASS 42 UI renders");
+        Console.WriteLine("PASS 126 UI renders");
     }
 
     static void Live(bool soak)

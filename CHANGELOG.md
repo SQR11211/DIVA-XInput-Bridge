@@ -1,4 +1,13 @@
-﻿# 更新紀錄 / 更新履歴 / Changelog
+# 更新紀錄 / 更新履歴 / Changelog
+
+## v1.1.0
+
+- 支援日文與即時語言切換，改善頁面切換和輸入顯示。新增兩種加強滑條模式、參數設定及波形。未指定模式時預設為 Stock。實體搖桿限制見 README。
+- 日本語に対応し、変換中でも表示言語を変更できるようになりました。画面切り替えと入力表示を改善し、強化モード 2 種類、判定設定、波形を追加しました。モード未指定時は Stock です。スティックの制限は README をご覧ください。
+
+- Added Japanese and live language switching for the UI, tray and diagnostics.
+- Reduced navigation and remapping overhead and improved live display pacing.
+- Added Enhanced NORMAL and Enhanced ARCADE, tuning and signal history. Stock remains the default for legacy profiles. Enhanced modes share axes with the physical sticks. See README for hardware limits.
 
 ## v1.0.0
 

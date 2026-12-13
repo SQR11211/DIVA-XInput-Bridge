@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -16,8 +16,8 @@ using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 DIVA XInput Bridge copyright holder.")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.1.0")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
 namespace XInputBridge
 {
@@ -42,7 +42,7 @@ namespace XInputBridge
             {
                 using (var single = new Mutex(true, "DivaXInputBridge_SingleInstance", out bool first))
                 {
-                    if (!first) { MessageBox.Show("DIVA XInput Bridge 已在執行中 / Already running"); return; }
+                    if (!first) { MessageBox.Show("DIVA XInput Bridge 已在執行中 / Already running / すでに起動しています"); return; }
                     if (Array.IndexOf(args,"--enum") >= 0)
                     {
                         File.WriteAllLines("enum.txt", HidEnumerator.Enumerate().ConvertAll(d => d.Display));
@@ -52,14 +52,15 @@ namespace XInputBridge
                     {
                         Application.ThreadException += (s,e) => {
                             Log(e.Exception);
+                            var message=form.Fatal(e.Exception);
                             form.Quit();
-                            MessageBox.Show(e.Exception.Message,"DIVA XInput Bridge");
+                            MessageBox.Show(message,"DIVA XInput Bridge");
                         };
                         Application.Run(form);
                     }
                 }
             }
-            catch (Exception e) { Log(e); MessageBox.Show(e.Message,"DIVA XInput Bridge"); }
+            catch (Exception e) { Log(e); MessageBox.Show("啟動失敗 / Startup failed / 起動できませんでした"+Environment.NewLine+e.Message,"DIVA XInput Bridge"); }
         }
     }
 }

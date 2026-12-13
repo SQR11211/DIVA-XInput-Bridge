@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -26,6 +26,7 @@ namespace XInputBridge
         public int Corrected;
         public SwitchProState Input;
         public XUSB_REPORT Output;
+        public SliderTelemetry Slider;
         public long Good, Bad, Cycle, Session, Replies;
         public int Released, Length;
         public double Hz, Milliseconds;
@@ -198,6 +199,7 @@ namespace XInputBridge
                                     {
                                         state.Input = default;
                                         state.Output = default;
+                                        state.Slider = default;
                                         state.Usb = state.Target = state.AwaitingAction = false;
                                         state.Hz = state.Milliseconds = state.Length = 0;
                                     }
@@ -262,6 +264,8 @@ namespace XInputBridge
             bool first = true, armed = false;
             bool awaitingAction=pad!=null;
             var reports=new SessionReports();
+            var slider=new EnhancedSlider();
+            long lastInputTick=0;
             int corrected=0;
             while (!change.WaitOne(0))
             {
@@ -275,7 +279,19 @@ namespace XInputBridge
                     continue;
                 }
                 bool valid=kind==ReportKind.Input;
-                var output = valid && pad != null ? Mapper.Map(input, options) : default;
+                XUSB_REPORT output = default;
+                if (valid)
+                {
+                    double dtMs = lastInputTick == 0 ? 8.0 : (start - lastInputTick) * 1000.0 / Stopwatch.Frequency;
+                    lastInputTick = start;
+                    var mapped = Mapper.Map(input, options, slider, dtMs);
+                    if (pad != null) output = mapped;
+                }
+                else
+                {
+                    slider.Reset();
+                    lastInputTick = 0;
+                }
                 pad?.Send(output);
                 if (awaitingAction && (output.wButtons!=0 || output.bLeftTrigger!=0 || output.bRightTrigger!=0 ||
                     output.sThumbLX!=0 || output.sThumbLY!=0 || output.sThumbRX!=0 || output.sThumbRY!=0))
@@ -296,6 +312,7 @@ namespace XInputBridge
                     recording?.Add(packet, n, start, pad != null && valid ? ms : 0);
                     state.Input = input;
                     state.Output = output;
+                    state.Slider = slider.Telemetry;
                     state.Milliseconds = pad != null && valid ? ms : 0;
                     if (!valid)
                     {

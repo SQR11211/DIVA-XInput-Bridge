@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 using XInputBridge;
 
-// Independent test executable. The same probe runs against unmodified rc.3 and Beta.
+// Independent test executable. Use -Cycles -1 for a visible synthetic stream.
 static class UiProfile
 {
     [DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process, int flags);
@@ -109,7 +109,7 @@ static class UiProfile
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     static FieldInfo Field(object o,string name) => o.GetType().GetField(name,Private);
     static Panel Page(MainForm f) => (Panel)Field(f,"page").GetValue(f);
-    static PadView Pad(MainForm f) => Page(f).Controls.Cast<Control>().SelectMany(r=>r.Controls.Cast<Control>()).OfType<PadView>().First();
+    static PadView Pad(MainForm f) => Page(f).Controls.Cast<Control>().SelectMany(r=>r.Controls.Cast<Control>().Concat(new[]{r})).OfType<PadView>().First();
     static System.Windows.Forms.Timer Clock(MainForm f) => (System.Windows.Forms.Timer)Field(f,"clock").GetValue(f);
     static MainForm Open(float scale,bool skip)
     {
@@ -322,6 +322,136 @@ static class UiProfile
             f.Quit();
         }
     }
+    [DllImport("user32.dll")] static extern bool WaitMessage();
+    public static void Language(MainForm f,string name)
+    {
+        var o=(MappingOptions)Field(f,"o").GetValue(f);
+        o.English=name=="en";
+        typeof(MappingOptions).GetField("Japanese").SetValue(o,name=="ja");
+        typeof(MainForm).GetMethod("Rebuild",Private).Invoke(f,new object[]{4,true});
+    }
+    public static void CheckFit(MainForm f)
+    {
+        var view=Page(f);
+        if(view.HorizontalScroll.Visible) throw new Exception("Unexpected horizontal scrollbar "+view.ClientSize+" "+view.DisplayRectangle);
+        var labels=(System.Collections.Generic.List<Label>)Field(view,"captions").GetValue(view);
+        foreach(Control c in labels.Cast<Control>().Concat(view.Controls.Cast<Control>()).Concat(
+            ((Panel)Field(f,"sidebar").GetValue(f)).Controls.Cast<Control>()))
+        {
+            if(c is TextBox || c is PadView || c is SliderScope) continue;
+            int width=c.Width-c.Padding.Horizontal-(c is ComboBox || c is CheckBox?22:0);
+            var flags=TextFormatFlags.NoPrefix|(c is Label?TextFormatFlags.WordBreak:TextFormatFlags.SingleLine);
+            if(c is ComboBox) typeof(Control).GetMethod("OnEnter",Private).Invoke(c,new object[]{EventArgs.Empty});
+            foreach(string item in c is ComboBox combo?combo.Items.Cast<string>():new[]{c.Text})
+            {
+                var size=TextRenderer.MeasureText(item,c.Font,new Size(width,int.MaxValue),flags);
+                if(size.Width>width || size.Height>c.Height)
+                    throw new Exception($"FIT {size.Width}x{size.Height} in {width}x{c.Height} {item}");
+            }
+        }
+    }
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
+    static void VisibleRun(int seconds,bool live)
+    {
+        using(var f=new MainForm(live?new string[0]:new[]{"--no-hid","--no-output"}) { TopMost=true, StartPosition=FormStartPosition.CenterScreen })
+        {
+            f.Show();
+            Application.DoEvents();
+            Console.WriteLine($"process to interactive {(DateTime.Now-process.StartTime).TotalMilliseconds:F1} ms {f.Bounds} active={Form.ActiveForm==f} "+Resources());
+            var top=GetAncestor(WindowFromPoint(f.PointToScreen(new Point(40,40))),2);
+            Console.WriteLine($"visible={IsWindowVisible(f.Handle)} topAtSidebar={top==f.Handle}");
+            var field=Field(f,"bridge");
+            var bridge=(Bridge)field.GetValue(f);
+            if(!live)
+            {
+                var source=new Source();
+                bridge.Dispose();
+                bridge=new Bridge(new MappingOptions(),_=>source,()=>source);
+                field.SetValue(f,bridge);
+            }
+            if(!SpinWait.SpinUntil(()=>bridge.Read().Target,2000)) throw new Exception(bridge.Log);
+            var record=new Recording("Synthetic");
+            bridge.Exchange(record);
+            if(live)
+            {
+                // Reproduce a two-second dwell on the visible overview before browsing.
+                using(var dwell=new System.Windows.Forms.Timer {Interval=2000})
+                {
+                    dwell.Tick+=(sender,e)=>dwell.Stop();
+                    dwell.Start();
+                    while(dwell.Enabled) { WaitMessage(); Application.DoEvents(); }
+                }
+            }
+            var warm=Enumerable.Range(0,7).Select(i=>new Samples()).ToArray();
+            for(int round=0;round<=10;round++)
+                for(int i=1;i<=7;i++)
+                {
+                    int j=i%7;
+                    long t=Now;
+                    f.Navigate(j);
+                    Application.DoEvents();
+                    double ms=Ms(Now-t);
+                    if(round==0) Console.WriteLine($"first {j} {ms:F2}");
+                    else warm[j].Add(ms);
+                }
+            for(int j=0;j<7;j++) Console.WriteLine($"warm {j} {warm[j]}");
+            foreach(int j in new[]{0,1,2,3})
+            {
+                f.Navigate(j);
+                Application.DoEvents();
+                var view=Page(f);
+                var hook=view.GetType().GetField("LiveInput");
+                var original=(Action<Snapshot>)hook.GetValue(view);
+                var intervals=new Samples();
+                var cost=new Samples();
+                long prev=0;
+                int frames=0;
+                hook.SetValue(view,new Action<Snapshot>(state=>{
+                    long t=Now;
+                    if(prev!=0) intervals.Add(Ms(t-prev));
+                    prev=t;
+                    original(state);
+                    view.Update();
+                    cost.Add(Ms(Now-t));
+                    frames++;
+                }));
+                long start=Now;
+                double cpu=Cpu();
+                using(var end=new System.Windows.Forms.Timer {Interval=seconds*1000})
+                {
+                    end.Tick+=(a,b)=>end.Stop();
+                    end.Start();
+                    while(end.Enabled) { WaitMessage(); Application.DoEvents(); }
+                }
+                double dt=Ms(Now-start);
+                Console.WriteLine($"page {j} fps={frames*1000/dt:F1} cpu={100*(Cpu()-cpu)/dt:F1} {Resources()} interval {intervals} work {cost}");
+                hook.SetValue(view,original);
+            }
+            if(typeof(MappingOptions).GetField("Japanese")!=null)
+            {
+                f.Navigate(4);
+                var session=bridge.Read().Session;
+                foreach(int language in new[]{2,1,0})
+                {
+                    var combo=Page(f).Controls.OfType<ComboBox>().Single();
+                    combo.Focus();
+                    combo.SelectedIndex=language;
+                    typeof(ComboBox).GetMethod("OnSelectionChangeCommitted",Private).Invoke(combo,new object[]{EventArgs.Empty});
+                    Application.DoEvents();
+                    if(!bridge.Read().Target || bridge.Read().Session!=session)
+                        throw new Exception("Input interrupted on language switch");
+                }
+                Console.WriteLine("PASS live language switch");
+            }
+            bridge.Exchange(null);
+            var core=new Samples(15000);
+            foreach(double d in record.Durations()) core.Add(d*1000);
+            Console.WriteLine($"core us {core} session={bridge.Read().Session} errors={bridge.Read().Bad} Hz={bridge.Read().Hz:F1} target={bridge.Read().Target}");
+            f.Quit();
+        }
+    }
     [STAThread]
     static void Main(string[] args)
     {
@@ -329,7 +459,27 @@ static class UiProfile
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        if(args.Length==0)
+        {
+            using(var writer=new System.IO.StreamWriter(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"visible.txt")))
+            {
+                writer.AutoFlush=true;
+                Console.SetOut(writer);
+                VisibleRun(4,false);
+            }
+            return;
+        }
         if(args.Length>1 && int.Parse(args[1])>0) { Stress(int.Parse(args[1])); return; }
+        if(args.Length>1 && args[1]=="-2")
+        {
+            using(var guard=new Mutex(true,"DivaXInputBridge_SingleInstance",out bool first))
+            {
+                if(!first) throw new InvalidOperationException("Close the other bridge before live tests");
+                VisibleRun(int.Parse(args[0]),true);
+            }
+            return;
+        }
+        if(args.Length>1 && args[1]=="-1") { VisibleRun(int.Parse(args[0]),false); return; }
         foreach(float scale in new[]{2f,1f,1.5f}) Pages(scale);
         Stream(0,true,4);
         Stream(0,false,6);

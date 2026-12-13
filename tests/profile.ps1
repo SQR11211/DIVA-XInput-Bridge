@@ -17,5 +17,14 @@ New-Item -ItemType Directory -Path $folder -Force | Out-Null
 $exe = "$folder\Profile.exe"
 & $csc /nologo /optimize+ /langversion:7.3 /codepage:65001 /platform:x64 /main:UiProfile "/out:$exe" "$Source\*.cs" "$PSScriptRoot\UiProfile.cs"
 if ($LASTEXITCODE) { throw 'Profiler compilation failed' }
+# -1 uses synthetic input. -2 opts into real USB and virtual XInput output.
+if ($Cycles -eq -2) {
+    $client = "$PSScriptRoot\..\out\ViGEmClient.dll"
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { $digest=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($client))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    if ($digest -ne '00303f99e1968d523fbd08a7c691d60d145b7335059ec593947841d124c10875') { throw 'Unexpected client' }
+    Copy-Item -LiteralPath $client -Destination $folder
+}
 & $exe $Seconds $Cycles | Tee-Object -FilePath "$folder\results.txt"
 if ($LASTEXITCODE) { throw 'UI profile failed' }

@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -44,8 +44,27 @@ namespace XInputBridge
     {
         public bool InvertY = false, SwapSticks, SliderToRightStick = true, TriggerFromZLZR = true;
         public double Deadzone = .08;
-        public bool Auto = true, Reconnect = true, Tray = true, English;
+        public bool Auto = true, Reconnect = true, Tray = true, English, Japanese;
         public int Mode; // operator annotation only
+        public int SliderMode; // 0=Stock, 1=EnhancedNormal, 2=EnhancedArcade
+        public int SliderTriggerPct = 12; // 5..35
+        public int SliderReversalPct = 12; // 6..50
+        public int SliderHoldMs = 90; // 20..200
+        public int SliderMinPulseMs = 32; // 0..64
+        public int SliderGlitchFrames = 3; // 0..5
+        public int SliderOutputPct = 100; // 50..100
+        public bool SliderCenterBridge = true;
+
+        public void ResetSliderDefaults()
+        {
+            SliderTriggerPct = 12;
+            SliderReversalPct = 12;
+            SliderHoldMs = 90;
+            SliderMinPulseMs = 32;
+            SliderGlitchFrames = 3;
+            SliderOutputPct = 100;
+            SliderCenterBridge = true;
+        }
         internal static readonly string[] FaceLegends = {"X","Y","B","A"};
         public static readonly string[] Keys = "△ □ × ○ ↑ ↓ ← → L R ZL ZR − + L3 R3 Home Capture".Split();
         internal static string PhysicalLabel(int i) =>
@@ -81,7 +100,11 @@ namespace XInputBridge
                     "Deadzone=" + Deadzone.ToString(inv), "InvertY=" + InvertY,
                     "SwapSticks=" + SwapSticks, "SliderToRightStick=" + SliderToRightStick,
                     "TriggerFromZLZR=" + TriggerFromZLZR, "Auto=" + Auto, "Tray=" + Tray,
-                    "Reconnect=" + Reconnect, "English=" + English, "Mode=" + Mode });
+                    "Reconnect=" + Reconnect, "English=" + English, "Japanese=" + Japanese, "Mode=" + Mode,
+                    "SliderMode=" + SliderMode, "SliderTriggerPct=" + SliderTriggerPct,
+                    "SliderReversalPct=" + SliderReversalPct, "SliderHoldMs=" + SliderHoldMs,
+                    "SliderMinPulseMs=" + SliderMinPulseMs, "SliderGlitchFrames=" + SliderGlitchFrames,
+                    "SliderOutputPct=" + SliderOutputPct, "SliderCenterBridge=" + SliderCenterBridge });
                 if (File.Exists(path)) File.Replace(tmp, path, null);
                 else File.Move(tmp, path);
             }
@@ -117,7 +140,23 @@ namespace XInputBridge
             o.Auto = Flag("Auto");
             o.Reconnect = Flag("Reconnect");
             o.Tray = Flag("Tray");
-            o.English = Flag("English");
+            o.Japanese = rows.ContainsKey("Japanese") && Flag("Japanese");
+            o.English = !o.Japanese && Flag("English");
+            int OptInt(string key, int fallback, int min, int max)
+            {
+                if (!rows.ContainsKey(key)) return fallback;
+                int v = int.Parse(rows[key], inv);
+                if (v < min || v > max) throw new FormatException(key);
+                return v;
+            }
+            o.SliderMode = OptInt("SliderMode", 0, 0, 2);
+            o.SliderTriggerPct = OptInt("SliderTriggerPct", 12, 5, 35);
+            o.SliderReversalPct = OptInt("SliderReversalPct", 12, 6, 50);
+            o.SliderHoldMs = OptInt("SliderHoldMs", 90, 20, 200);
+            o.SliderMinPulseMs = OptInt("SliderMinPulseMs", 32, 0, 64);
+            o.SliderGlitchFrames = OptInt("SliderGlitchFrames", 3, 0, 5);
+            o.SliderOutputPct = OptInt("SliderOutputPct", 100, 50, 100);
+            if (rows.ContainsKey("SliderCenterBridge")) o.SliderCenterBridge = Flag("SliderCenterBridge");
             return o;
         }
     }
@@ -132,10 +171,16 @@ namespace XInputBridge
         public static bool Active(XUSB_REPORT r, int t) => t == 11 ? r.bLeftTrigger != 0 :
             t == 12 ? r.bRightTrigger != 0 : (r.wButtons & Masks[t]) != 0;
 
-        public static XUSB_REPORT Map(SwitchProState s, MappingOptions o)
+        public static XUSB_REPORT Map(SwitchProState s, MappingOptions o) => Map(s, o, null, 0);
+
+        public static XUSB_REPORT Map(SwitchProState s, MappingOptions o, EnhancedSlider slider, double dtMs)
         {
             XUSB_REPORT r = default;
-            if (!s.Connected) return r;
+            if (!s.Connected)
+            {
+                slider?.Reset();
+                return r;
+            }
             for (int i = 0; i < o.Bits.Length; i++)
             {
                 if (!s.Held(o.Bits[i])) continue;
@@ -144,7 +189,8 @@ namespace XInputBridge
                 if (o.TriggerFromZLZR && t == 11) r.bLeftTrigger = 255;
                 if (o.TriggerFromZLZR && t == 12) r.bRightTrigger = 255;
             }
-            StockSlider.Apply(s, o, ref r);
+            if (slider != null) slider.Apply(s, o, dtMs, ref r);
+            else StockSlider.Apply(s, o, ref r);
             return r;
         }
     }
