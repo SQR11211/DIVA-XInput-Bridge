@@ -52,7 +52,7 @@ Enhanced ARCADE 模式雖然已改善原廠滑條的操作問題，但仍受到�
 - **USB 重插**　兩側軸可能瞬間右偏並自行回中。請在遊戲外重連，等自檢結束後再按放一次大鍵。如果持續偏移或卡鍵，請停止轉譯並附上已移除私人資訊的日誌回報。
 - **實測範圍**　一台 PG-SW056，PCB BM-945(SW056)-V1.1，Windows 11 x64 組建 26300.10251，ViGEmBus 1.21.442.0。NORMAL、ARCADE 已逐鍵擷取。已在此機測試 S0 現代待命喚醒及 Mega Mix+ 遊玩，Steam Input 為預設或未知。未分別驗證兩種模式的完整遊戲流程。
 - **尚未驗證**　其他硬體批次、韌體版本、同識別碼手把、多裝置並用、Windows 10 與其他 Windows 11 組建、ARM64、乾淨系統的驅動安裝、S3／休眠、跨螢幕 DPI、數小時連續運行、Steam Input 強制開關、其他遊戲及 PDLoader。介面更新率會依頁面與電腦負載而變，沒有固定 60 FPS 保證。
-- **回報問題**　請到 [Issues](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) 選擇錯誤、相容性、功能或效能表單。請先移除日誌中的私人資訊，勿上傳韌體、遊戲檔案或私人擷取紀錄。本工具不含遊戲，請使用合法取得的遊戲。
+- **回報問題**　請到 [Issues](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) 選擇錯誤、相容性、功能或效能表單。請先移除日誌中的私人資訊，勿上傳遊戲檔案或私人擷取紀錄。本工具不含遊戲，請使用合法取得的遊戲。
 
 ### 建置與驗證
 
@@ -123,7 +123,7 @@ Enhanced ARCADE は純正スライダーの動作を改善していますが、�
 - メニューが二重に動く場合は、他の変換ソフトを終了し、ゲームごとの Steam Input を無効にしてみてください。
 - 検証したのは PG-SW056 1 台（BM-945(SW056)-V1.1）、Windows 11 x64 ビルド 26300.10251、ViGEmBus 1.21.442.0 です。実機でゲーム操作、S0 待機からの復帰、ボタンと両トリガーを押したままの切断を確認しました。Steam Input は既定または不明です。
 - 他の基板・ファームウェア、別の Windows ビルド、Windows 10、ARM64、S3／休止状態、ドライバーの新規導入、長時間運転、複数画面、他のゲームは未検証です。画面更新は常時 60 FPS を保証しません。
-- [不具合・互換性・機能・性能の報告](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) を歓迎します。ログから個人情報を取り除いてください。ファームウェア、ゲームファイル、個人の入力記録は添付しないでください。ゲームは付属しません。正規に入手したゲームをご利用ください。
+- [不具合・互換性・機能・性能の報告](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) を歓迎します。ログから個人情報を取り除いてください。ゲームファイルや個人の入力記録は添付しないでください。ゲームは付属しません。正規に入手したゲームをご利用ください。
 
 ### ライセンスとソース
 
@@ -186,7 +186,7 @@ Enhanced ARCADE improves the original slider behavior but remains limited by the
 - If menu selections move twice, close other input translators and try disabling Steam Input for this game.
 - Testing covered one PG-SW056 (BM-945(SW056)-V1.1), Windows 11 x64 build 26300.10251 and ViGEmBus 1.21.442.0. Tests covered Mega Mix+ gameplay, S0 standby recovery and unplugging while holding a button and both triggers. Steam Input was at its default or unknown.
 - Other boards, firmware revisions, Windows builds, Windows 10, ARM64, clean driver installation, S3 sleep, hibernation, extended sessions, multiple displays and other games remain unverified. The UI does not guarantee a steady 60 FPS.
-- Use the [issue forms](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) for bugs, compatibility, feature requests and performance reports. Remove personal details from logs. Do not attach firmware, game files or private captures. No game is bundled. Use a legally obtained copy.
+- Use the [issue forms](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) for bugs, compatibility, feature requests and performance reports. Remove personal details from logs. Do not attach game files or private captures. No game is bundled. Use a legally obtained copy.
 
 ### License and source
 
