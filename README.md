@@ -46,7 +46,7 @@ v1.2.0 提供繁體中文、英文及日文介面，保留原廠滑條行為，�
 1. 使用 Windows x64 與 .NET Framework 4.8。解壓完整 ZIP 至可寫入資料夾，保留 XInputBridge.exe 和 ViGEmClient.dll 在同一目錄。不要從壓縮檔內執行。
 2. 輸出需要 [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases)。若已安裝且運作正常，不需重裝。上游已封存，驅動由使用者另行安裝。驅動或 DLL 失效時可繼續監視實體輸入，修復後到「設定」按「重新連接」。
 3. 以資料線直連一台控制器，插線時不要按 HOME，自檢期間不要碰滑條。只接受 057E:2009、Usage 01/04、輸入輸出各 64 bytes。共用此識別碼的其他裝置可能無法區分。不要同時連接兩台同型裝置。
-4. 開啟 XInputBridge.exe，在「總覽」確認 USB 與 Xbox 360 均已連線。新建虛擬手把時，v1.2.0 會自動執行歸零同步並驗證回中；若在遊戲外仍測得異常偏移，可先按放一個大鍵，再到「輸入測試」檢查主要四鍵、方向、扳機、類比軸與放開回中，再開遊戲。XInput 插槽由 Windows 決定。
+4. 開啟 XInputBridge.exe，在「總覽」確認 USB 與 Xbox 360 均已連線，再到「輸入測試」檢查主要四鍵、方向、扳機、類比軸與放開回中，再開遊戲。XInput 插槽由 Windows 決定。
 5. 若重複輸入，停用該遊戲的 Steam Input，關閉其他轉譯工具並確認遊戲只接收虛擬手把。本程式不隱藏實體 HID，也不更動系統裝置篩選。若發生卡鍵，按「停止轉譯」並查看「診斷」。
 
 ### 配置與測試
@@ -71,13 +71,10 @@ v1.2.0 提供繁體中文、英文及日文介面，保留原廠滑條行為，�
 - **診斷與封包擷取**　「診斷」顯示最近收到的封包、有效報告率、解析至 ViGEm 回傳耗時及生命週期。「校正」計數代表符合重連瞬態特徵的報告數。CSV 保留未修正的原始封包。畫面顯示程式送出值，Windows 或遊戲的實際讀值需另外核對。最新 250 筆事件可匯出。按「開始擷取」後最多保留 15,000 筆，按「停止並儲存」寫入 CSV。請在離開程式前存檔。分享前檢查內容。
 - **系統匣與移除**　預設最小化或運行中關閉視窗會收至系統匣，雙擊還原。要移除虛擬手把請停止轉譯，或從系統匣右鍵結束。移除本程式前先關閉登入啟動，退出後備份配置與擷取，再移除解壓目錄。ViGEmBus 為共用驅動，若其他軟體需要請保留。
 
-### 已知問題與相容性範圍
+### 相容性範圍與回報
 
 | 項目 | 說明 |
 | :--- | :--- |
-| **初次連線** | v1.2.0 已於新建虛擬手把後自動執行歸零同步並驗證回中；若環境差異導致初次仍出現偏移，請在遊戲外按放一次大鍵，確認回中後再開遊戲。診斷頁顯示程式送出的值，不能代表遊戲收到的第一筆值。 |
-| **USB 重插** | v1.2.0 已擴大過濾 USB 冷重插時的啟動右偏瞬態。建議仍在遊戲外重連並待自檢結束；如果持續偏移或卡鍵，請停止轉譯並附上已移除私人資訊的日誌回報。 |
-| **實測範圍** | 一台 PG-SW056，PCB BM-945(SW056)-V1.1，Windows 11 x64 組建 26300.10251，ViGEmBus 1.21.442.0。NORMAL、ARCADE 已逐鍵擷取。已在此機測試 S0 現代待命喚醒及 Mega Mix+ 遊玩，Steam Input 為預設或未知。未分別驗證兩種模式的完整遊戲流程。 |
 | **尚未驗證** | 其他硬體批次、韌體版本、同識別碼手把、多裝置並用、Windows 10 與其他 Windows 11 組建、ARM64、乾淨系統的驅動安裝、S3／休眠、跨螢幕 DPI、數小時連續運行、Steam Input 強制開關、其他遊戲及 PDLoader。介面更新率會依頁面與電腦負載而變，沒有固定 60 FPS 保證。 |
 | **回報問題** | 請到 [Issues](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) 選擇錯誤、相容性、功能或效能表單。請先移除日誌中的私人資訊，勿上傳遊戲檔案或私人擷取紀錄。本工具不含遊戲，請使用合法取得的遊戲。 |
 
@@ -116,16 +113,22 @@ Copyright (c) 2026 DIVA XInput Bridge copyright holder.
 
 ## 日本語
 
-DIVA XInput Bridge は、iPega PG-SW056 の USB 入力を仮想 Xbox 360 コントローラーに変換する Windows x64 用のポータブルソフトです。『初音ミク Project DIVA MEGA39’s+』で動作を確認しました。v1.2.0 では日本語・繁体字中国語・英語を切り替えられます。
+v1.2.0 は日本語・繁体字中国語・英語に対応し、純正スライダーの動作を維持しつつ、ファームウェアを変更せずに動作します。
+
+> [!NOTE]
+> 旧版が動作中なら通知領域から終了し、新しいフォルダーに展開してください。設定を引き継ぐ場合はバックアップした `settings.ini` をコピーしてください。複数バージョンを同時に実行しないでください。
 
 ### 導入と起動
 
-1. [リリース](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0) から `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` と同名の `.sha256` をダウンロードします。PowerShell で `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256` を実行し、出力を照合します。
-2. Windows x64、.NET Framework 4.8 と [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) が必要です。ドライバーは別途インストールします。正常に動いている場合は再インストール不要です。開発元はサポートを終了しています。
-3. 旧版が動作中なら通知領域から終了し、書き込み可能な新しいフォルダーに ZIP 全体を展開します。EXE と DLL は同じ場所に置きます。設定を引き継ぐ場合はバックアップした `settings.ini` をコピーし、割り当てと Y 軸の向きを確認してください。
-4. コントローラーを 1 台だけ USB データケーブルで接続します。接続時は HOME を押さず、初期化が終わるまでスライダーに触れないでください。`XInputBridge.exe` を起動し、USB と Xbox 360 が接続済みか確認します。v1.2.0 では作成直後に自動でニュートラル同期を行いますが、念のためゲームを起動する前に軸が中央にあることを確認してください。
+[リリース](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0) から `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` と `.sha256` をダウンロードし、PowerShell で `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256` を実行して照合します。
 
-### 操作と変更点
+1. Windows x64 と .NET Framework 4.8 が必要です。ZIP 全体を書き込み可能なフォルダーへ展開し、`XInputBridge.exe` と `ViGEmClient.dll` を同じ場所に置きます。
+2. 出力には [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) が必要です（別途インストール。正常動作中なら再導入不要、開発元はサポート終了済み）。
+3. コントローラーを 1 台だけ USB データケーブルで接続します。接続時は HOME を押さず、初期化が終わるまでスライダーに触れないでください。
+4. `XInputBridge.exe` を起動し、「概要」で USB と Xbox 360 が接続済みか確認し、「入力テスト」で各ボタンと軸を確認してからゲームを起動します。
+5. メニューが二重に動く場合は、ゲームごとの Steam Input を無効にし、他の変換ソフトを終了してください。
+
+### 操作とテスト
 
 「設定」の「表示言語」は変換中でも切り替えられます。「タッチスライダー」に入出力波形、判定設定、2 種類の強化モードを追加しました。モードの指定がない旧設定は Stock で開きます。強化モードを使うときは、本体のスイッチも同じモードに合わせてください。
 
@@ -141,28 +144,22 @@ DIVA XInput Bridge は、iPega PG-SW056 の USB 入力を仮想 Xbox 360 コン�
 >
 > Enhanced ARCADE は純正スライダーの動作を改善していますが、純正ファームウェアの信号特性による制限が残っています。一部のスライド操作では、Enhanced NORMAL よりも反応や精度が劣る場合があります。
 
-- 大ボタンは左から X（△）→ Y、Y（□）→ X、B（×）→ A、A（○）→ B。18 ボタンの識別、割り当て変更、○／× の入れ替え、設定の読み込みと書き出しに対応します。Capture は初期状態で未割り当てです。
-- Stock では純正の動作を維持します。NORMAL／ARCADE は本体のスイッチで変更します。アプリの表示は手動の記録用です。画面の棒は左右の X 軸を表し、18 区画の独立したタッチ情報は取得しません。ファームウェアは変更しません。
-- 入力処理と画面更新を分離しました。切断時には出力を解除し、再接続の試行回数を制限します。診断画面で入力頻度やエラーを確認できます。
-- 通常、ウィンドウを閉じると通知領域で動作を続けます。削除する際は自動起動を無効にし、通知領域から終了して設定を保存した後、展開先を削除してください。他のソフトが使う共有ドライバーは残してください。
+- **ボタン割り当てと識別**　大ボタンは左から X（△）→ Y、Y（□）→ X、B（×）→ A、A（○）→ B。18 ボタンの識別、割り当て変更、○／× の入れ替えに対応します。Capture は初期状態で未割り当てです。
+- **設定ファイル**　設定は `settings.ini` に保存され、読み込みと書き出しに対応します。旧版の設定を引き継いだ場合は、割り当てと Y 軸の向きを確認してください。
+- **タッチスライダー**　Stock では純正の動作を維持します。NORMAL／ARCADE は本体のスイッチで変更し、アプリの表示は手動の記録用です。画面の棒は左右の X 軸を表し、18 区画の独立したタッチ情報は取得しません。
+- **診断と保護**　入力処理と画面更新を分離し、切断時には出力を解除して再接続の試行回数を制限します。診断画面で入力頻度やエラーを確認できます。
+- **通知領域とアンインストール**　通常、ウィンドウを閉じると通知領域で動作を続けます。削除する際は自動起動を無効にし、通知領域から終了して設定を保存した後、展開先を削除してください。他のソフトが使う共有ドライバーは残してください。
 
-### 既知の問題と対応範囲
+### 対応範囲と報告
 
-- v1.2.0 では仮想コントローラー作成直後の自動ニュートラル同期と、USB 再接続時の一瞬の右振れに対するフィルターを強化しました。万一ずれが残る場合はゲーム外で接続し直し、大ボタンを押して離してください。ずれが続く場合は変換を停止してください。
-- メニューが二重に動く場合は、他の変換ソフトを終了し、ゲームごとの Steam Input を無効にしてみてください。
-- 検証したのは PG-SW056 1 台（BM-945(SW056)-V1.1）、Windows 11 x64 ビルド 26300.10251、ViGEmBus 1.21.442.0 です。実機でゲーム操作、S0 待機からの復帰、ボタンと両トリガーを押したままの切断を確認しました。Steam Input は既定または不明です。
-- 他の基板・ファームウェア、別の Windows ビルド、Windows 10、ARM64、S3／休止状態、ドライバーの新規導入、長時間運転、複数画面、他のゲームは未検証です。画面更新は常時 60 FPS を保証しません。
-- [不具合・互換性・機能・性能の報告](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) を歓迎します。ログから個人情報を取り除いてください。ゲームファイルや個人の入力記録は添付しないでください。ゲームは付属しません。正規に入手したゲームをご利用ください。
+| 項目 | 内容 |
+| :--- | :--- |
+| **未検証** | 他の基板・ファームウェア、別の Windows ビルド、Windows 10、ARM64、S3／休止状態、ドライバーの新規導入、長時間運転、複数画面、他のゲームは未検証です。画面更新は常時 60 FPS を保証しません。 |
+| **問題の報告** | [不具合・互換性・機能・性能の報告](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) を歓迎します。ログから個人情報を取り除いてください。ゲームファイルや個人の入力記録は添付しないでください。ゲームは付属しません。正規に入手したゲームをご利用ください。 |
 
-### ライセンスとソース
+### ビルドと検証
 
-本プロジェクトは GNU GPL バージョン 3 またはそれ以降のバージョン（GPL-3.0-or-later）で配布し、無保証です。GitHub の「Source code (zip)」に本体のソース、テスト、ビルドスクリプトが含まれます。[ViGEmClient のソースとビルドファイル](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) は別途ダウンロードできます。ViGEmClient は MIT、別途導入する ViGEmBus は BSD-3-Clause のままです。
-
-### ソースからのビルド
-
-以下は現行ブランチ用です。v1.0.0 の ZIP では同梱の README に従ってください。ボタンの確認には `out\Tests.exe --verify` を使用できます。
-
-Windows PowerShell、Visual Studio Build Tools（MSBuild、Roslyn C# 7.3 以上）、.NET Framework 4.8、Python 3 を使用します。ソースのルートで次のコマンドを実行してください。ビルド結果は `out` に保存されます。ドライバーはビルドには不要です。
+以下は現行ブランチ用です。v1.0.0 の ZIP では同梱の README に従ってください。ボタンの確認には `out\Tests.exe --verify` を使用できます。Windows PowerShell、Visual Studio Build Tools（MSBuild、Roslyn C# 7.3 以上）、.NET Framework 4.8、Python 3 を使用します。
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
@@ -173,6 +170,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 
 USB 機器を使ったテストはゲームと変換ソフトを終了してから行ってください。診断データと設定ファイルは公開しないでください。
 
+### ライセンスとソース
+
+本プロジェクトは GNU GPL バージョン 3 またはそれ以降のバージョン（`GPL-3.0-or-later`）で配布し、無保証です。GitHub の **Source code (zip)** に本体のソース、テスト、ビルドスクリプトが含まれます。[ViGEmClient のソースとビルドファイル](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) は別途ダウンロードできます。ViGEmClient は MIT、別途導入する ViGEmBus は BSD-3-Clause のままです。
+
 [LICENSE](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt) · [Changelog](CHANGELOG.md)
 
 ---
@@ -181,16 +182,22 @@ USB 機器を使ったテストはゲームと変換ソフトを終了してか�
 
 ## English
 
-DIVA XInput Bridge translates USB input from the iPega PG-SW056 into a virtual Xbox 360 controller on Windows x64. It has been tested with Hatsune Miku: Project DIVA Mega Mix+. The v1.2.0 interface supports English, Traditional Chinese and Japanese.
+v1.2.0 supports English, Traditional Chinese and Japanese, retains factory slider behavior in Stock mode, and leaves controller firmware untouched.
+
+> [!NOTE]
+> Exit any older instance from the system tray before extracting to a new folder. To migrate settings, back up and copy `settings.ini`. Do not run multiple versions at the same time.
 
 ### Install and play
 
-1. Download `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` and its `.sha256` file from the [release](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0). In PowerShell, run `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256` and compare the result with the first field in the checksum file.
-2. You need Windows x64, .NET Framework 4.8 and [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases). Install the driver separately if needed. The upstream project is archived. Keep an existing working installation.
-3. Exit any older instance from the system tray. Extract the entire ZIP to a new writable folder. Keep the EXE and DLL together. To migrate settings, back up and copy `settings.ini`, then check your bindings and Y-axis direction.
-4. Connect one controller with a USB data cable. Leave HOME and the slider untouched during startup. Launch `XInputBridge.exe` and check the USB and Xbox 360 connections. v1.2.0 automatically synchronizes neutral axes on attach; check that the axes are centered before starting the game.
+Download `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` and its `.sha256` file from the [release](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0), then run `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256` in PowerShell and compare the first field.
 
-### Controls and changes
+1. Requires Windows x64 and .NET Framework 4.8. Extract the entire ZIP to a writable folder and keep `XInputBridge.exe` and `ViGEmClient.dll` together.
+2. Output requires [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) (installed separately; keep an existing working installation; upstream is archived).
+3. Connect one controller with a USB data cable. Leave HOME and the slider untouched during startup.
+4. Launch `XInputBridge.exe`, confirm both USB and Xbox 360 are connected on Overview, verify buttons and axes in Input test, then start the game.
+5. If menu selections move twice, disable Steam Input for the game and close other input translators.
+
+### Controls and testing
 
 Change the language in Settings without interrupting input. Touch slider adds input and output traces, tuning and two enhanced modes. Profiles without a slider mode use Stock. Match the physical switch to the selected enhanced mode.
 
@@ -206,28 +213,22 @@ Change the language in Settings without interrupting input. Touch slider adds in
 >
 > Enhanced ARCADE improves the original slider behavior but remains limited by the stock firmware's signal characteristics. Certain slide movements may be less responsive or accurate than in Enhanced NORMAL.
 
-- From left to right, the default physical buttons map as X (△) → Y, Y (□) → X, B (×) → A and A (○) → B. Identify and remap 18 buttons, swap ○ and ×, or import and export profiles. Capture starts unassigned.
-- In Stock mode the slider retains its factory behavior. Select NORMAL or ARCADE on the hardware. The software mode label is for recording. The two bars show the left and right X axes. They cannot resolve 18 independent touch zones. The bridge leaves controller firmware untouched.
-- Input processing runs independently of the UI. The bridge clears output on disconnect and limits reconnect attempts. Diagnostics show report rate, packet errors and connection events.
-- Closing the window normally sends the app to the tray. To remove it, disable launch at sign-in, exit via the tray, back up your settings and remove the extracted folder. Keep the shared driver if another application needs it.
+- **Button layout and identification**　From left to right, the default physical buttons map as X (△) → Y, Y (□) → X, B (×) → A and A (○) → B. Identify and remap 18 buttons or swap ○ and ×. Capture starts unassigned.
+- **Profiles**　Settings are stored in `settings.ini` with import and export support. After migrating an older profile, check your bindings and Y-axis direction.
+- **Touch slider**　In Stock mode the slider retains its factory behavior. Select NORMAL or ARCADE on the hardware; the software mode label is for recording. The two bars show the left and right X axes and cannot resolve 18 independent touch zones.
+- **Diagnostics and safety**　Input processing runs independently of the UI. The bridge clears output on disconnect and limits reconnect attempts. Diagnostics show report rate, packet errors and connection events.
+- **System tray and removal**　Closing the window normally sends the app to the tray. To remove it, disable launch at sign-in, exit via the tray, back up your settings and remove the extracted folder. Keep the shared driver if another application needs it.
 
-### Known issues and test coverage
+### Compatibility and reporting
 
-- v1.2.0 automatically synchronizes neutral axes when creating a virtual controller and expands startup filtering for brief rightward spikes on USB reconnect. If an offset still occurs, reconnect outside the game, wait for initialization and press and release a large button. Stop translation if the offset persists.
-- If menu selections move twice, close other input translators and try disabling Steam Input for this game.
-- Testing covered one PG-SW056 (BM-945(SW056)-V1.1), Windows 11 x64 build 26300.10251 and ViGEmBus 1.21.442.0. Tests covered Mega Mix+ gameplay, S0 standby recovery and unplugging while holding a button and both triggers. Steam Input was at its default or unknown.
-- Other boards, firmware revisions, Windows builds, Windows 10, ARM64, clean driver installation, S3 sleep, hibernation, extended sessions, multiple displays and other games remain unverified. The UI does not guarantee a steady 60 FPS.
-- Use the [issue forms](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) for bugs, compatibility, feature requests and performance reports. Remove personal details from logs. Do not attach game files or private captures. No game is bundled. Use a legally obtained copy.
-
-### License and source
-
-The project is distributed under GNU GPL version 3 or any later version (GPL-3.0-or-later), without warranty. Download GitHub’s **Source code (zip)** for the project source, tests and build scripts. Download the [ViGEmClient source and build files](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) separately. ViGEmClient retains its MIT license. The separately installed ViGEmBus retains BSD-3-Clause.
+| Topic | Details |
+| :--- | :--- |
+| **Unverified** | Other boards, firmware revisions, Windows builds, Windows 10, ARM64, clean driver installation, S3 sleep, hibernation, extended sessions, multiple displays and other games remain unverified. The UI does not guarantee a steady 60 FPS. |
+| **Issue reports** | Use the [issue forms](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) for bugs, compatibility, feature requests and performance reports. Remove personal details from logs. Do not attach game files or private captures. No game is bundled. Use a legally obtained copy. |
 
 ### Build from source
 
-These commands target the current branch. For the v1.0.0 tag archive, follow its bundled README. Run `out\Tests.exe --verify` after building for guided button checks.
-
-Use Windows PowerShell, Visual Studio Build Tools with MSBuild and Roslyn C# 7.3 or newer, .NET Framework 4.8 and Python 3. Run these commands from the source root. Output goes to `out`. No driver is needed for compilation or offline tests.
+These commands target the current branch. For the v1.0.0 tag archive, follow its bundled README. Run `out\Tests.exe --verify` after building for guided button checks. Use Windows PowerShell, Visual Studio Build Tools with MSBuild and Roslyn C# 7.3 or newer, .NET Framework 4.8 and Python 3.
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
@@ -237,5 +238,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 ~~~
 
 The restore script extracts only the reviewed x64 DLL and verifies its SHA-256. Close the game and other bridge instances before live tests. Keep captures and settings private.
+
+### License and source
+
+The project is distributed under GNU GPL version 3 or any later version (`GPL-3.0-or-later`), without warranty. Download GitHub’s **Source code (zip)** for the project source, tests and build scripts. Download the [ViGEmClient source and build files](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) separately. ViGEmClient retains its MIT license. The separately installed ViGEmBus retains BSD-3-Clause.
 
 [LICENSE](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt) · [Changelog](CHANGELOG.md)
