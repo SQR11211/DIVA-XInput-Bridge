@@ -58,58 +58,61 @@ static class UiProfile
         readonly PadView view;
         readonly Bitmap image;
         readonly Graphics graphics;
-        readonly Action<PaintEventArgs> background,paint;
+        readonly int width, height;
+        readonly Action<Rectangle> prevDirty;
         Rectangle dirty;
         public readonly Samples Paints=new Samples(20000);
-        public PaintProbe(PadView view)
+        public PaintProbe(PadView view, int w, int h)
         {
             this.view=view;
-            image=new Bitmap(view.Width,view.Height);
+            width=w; height=h;
+            image=new Bitmap(w,h);
             graphics=Graphics.FromImage(image);
-            Action<PaintEventArgs> Bind(string method) => (Action<PaintEventArgs>)Delegate.CreateDelegate(
-                typeof(Action<PaintEventArgs>),view,typeof(PadView).GetMethod(method,Private));
-            background=Bind("OnPaintBackground"); paint=Bind("OnPaint");
-            view.Invalidated+=Invalidated;
-            dirty=view.ClientRectangle;
+            prevDirty=view.OnDirty;
+            view.OnDirty=r=>{ dirty=dirty.IsEmpty?r:Rectangle.Union(dirty,r); prevDirty?.Invoke(r); };
+            dirty=new Rectangle(0,0,w,h);
             Draw();
         }
-        void Invalidated(object sender,InvalidateEventArgs e) => dirty=dirty.IsEmpty?e.InvalidRect:Rectangle.Union(dirty,e.InvalidRect);
         public void Draw()
         {
             if(dirty.IsEmpty) return;
             long t=Now;
             var state=graphics.Save();
             graphics.SetClip(dirty);
-            using(var e=new PaintEventArgs(graphics,dirty)) { background(e); paint(e); }
+            graphics.FillRectangle(BrushCache.Get(MainForm.Well),dirty);
+            view.Render(graphics,dirty);
             graphics.Restore(state);
             dirty=Rectangle.Empty;
             Paints.Add(Ms(Now-t));
         }
-        public void CheckDirty(PadView pad)
+        public void CheckDirty()
         {
             Draw();
             int[] Pixels()
             {
                 var pixels=new int[image.Width*image.Height];
-                var bits=image.LockBits(pad.ClientRectangle,System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                var bits=image.LockBits(new Rectangle(0,0,width,height),System.Drawing.Imaging.ImageLockMode.ReadOnly,
                     System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 try { Marshal.Copy(bits.Scan0,pixels,0,pixels.Length); }
                 finally { image.UnlockBits(bits); }
                 return pixels;
             }
             var partial=Pixels();
-            dirty=pad.ClientRectangle;
+            dirty=new Rectangle(0,0,width,height);
             Draw();
             var full=Pixels();
             for(int i=0;i<full.Length;i++)
                 if (partial[i]!=full[i]) throw new Exception($"Dirty paint mismatch at {i%image.Width},{i/image.Width}");
         }
-        public void Dispose() { view.Invalidated-=Invalidated; graphics.Dispose(); image.Dispose(); }
+        public void Dispose() { view.OnDirty=prevDirty; graphics.Dispose(); image.Dispose(); }
     }
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     static FieldInfo Field(object o,string name) => o.GetType().GetField(name,Private);
-    static Panel Page(MainForm f) => (Panel)Field(f,"page").GetValue(f);
-    static PadView Pad(MainForm f) => Page(f).Controls.Cast<Control>().SelectMany(r=>r.Controls.Cast<Control>().Concat(new[]{r})).OfType<PadView>().First();
+    static PageModel Page(MainForm f) => (PageModel)Field(f,"page").GetValue(f);
+    static PageCanvas Canvas(MainForm f) => (PageCanvas)Field(f,"canvas").GetValue(f);
+    static SidebarSurface Sidebar(MainForm f) => (SidebarSurface)Field(f,"sidebar").GetValue(f);
+    static UiPadSlot PadSlot(MainForm f) => Page(f).Pads.First();
+    static PadView Pad(MainForm f) => PadSlot(f).Pad;
     static System.Windows.Forms.Timer Clock(MainForm f) => (System.Windows.Forms.Timer)Field(f,"clock").GetValue(f);
     static MainForm Open(float scale,bool skip)
     {
@@ -126,29 +129,30 @@ static class UiProfile
         using(var f=Open(scale,false))
         {
             Clock(f).Stop();
-            var pad=Pad(f);
-            using(var probe=new PaintProbe(pad))
+            var slot=PadSlot(f);
+            var pad=slot.Pad;
+            using(var probe=new PaintProbe(pad,slot.Bounds.Width,slot.Bounds.Height))
             {
                 var s=new SwitchProState { Connected=true,LX=2048,LY=2032,RX=2048,RY=2032 };
                 foreach(int bit in options.Bits)
                 {
                     s.Buttons=1u<<bit;
                     pad.UpdatePad(s);
-                    probe.CheckDirty(pad);
+                    probe.CheckDirty();
                 }
                 s.Buttons=0xff3fff;
                 s.LX=0; s.LY=4095; s.RX=4095; s.RY=0;
                 pad.UpdatePad(s);
-                probe.CheckDirty(pad);
+                probe.CheckDirty();
                 s.LX=4095; s.LY=0;
                 pad.UpdatePad(s);
-                probe.CheckDirty(pad);
+                probe.CheckDirty();
                 pad.UpdatePad(default);
-                probe.CheckDirty(pad);
+                probe.CheckDirty();
             }
             f.Navigate(1);
             f.Navigate(0);
-            if (!ReferenceEquals(Pad(f),pad) || Page(f).Left<=0) throw new Exception("Page cache or sidebar");
+            if (!ReferenceEquals(Pad(f),pad) || Canvas(f).Left<=0) throw new Exception("Page cache or sidebar");
             f.Quit();
         }
         Console.WriteLine("PASS partial vs full paint, page reuse and sidebar at 3 scales");
@@ -177,8 +181,8 @@ static class UiProfile
             Steps("warm page",35,i=>f.Navigate((i+1)%7));
             Console.WriteLine($"form layouts={layouts} "+Resources());
             f.Navigate(1);
-            var panel=Page(f);
-            Steps("scroll",40,i=>panel.AutoScrollPosition=new Point(0,(int)((i%10)*55*scale)));
+            var canvas=Canvas(f);
+            Steps("scroll",40,i=>canvas.SetScrollImmediate((int)((i%10)*55*scale)));
             f.Navigate(0);
             Steps("resize",40,i=>f.ClientSize=new Size((int)((800+Math.Abs(10-i%20)*22)*scale),(int)(660*scale)));
             Steps("move",20,i=>f.Left=-10000+i*3);
@@ -203,6 +207,7 @@ static class UiProfile
         long prev;
         int tick;
         public readonly Samples Interval=new Samples(15000);
+        public bool NeutralVerified => true;
         public void Open()
         {
             timer=CreateWaitableTimerEx(IntPtr.Zero,null,2,0x1f0003);
@@ -240,12 +245,12 @@ static class UiProfile
             for(int i=0;i<250;i++) bridge.Note("synthetic connection log "+i);
             f.Navigate(page);
             Application.DoEvents();
-            var probe=page==5 || skip?null:new PaintProbe(Pad(f));
+            var probe=page==5 || skip?null:new PaintProbe(PadSlot(f).Pad,PadSlot(f).Bounds.Width,PadSlot(f).Bounds.Height);
             var frames=new Samples(20000);
             var reads=new Samples(20000);
             var queue=new Samples(20000);
             int layout=0;
-            Page(f).Layout+=(s,e)=>layout++;
+            Canvas(f).Layout+=(s,e)=>layout++;
             var record=new Recording("Synthetic");
             bridge.Exchange(record);
             long posted=0;
@@ -305,13 +310,13 @@ static class UiProfile
                 for(int j=0;j<7;j++)
                 {
                     f.Navigate(j);
-                    if(j==1) Page(f).AutoScrollPosition=new Point(0,(i%10)*100);
+                    if(j==1) Canvas(f).SetScrollImmediate((i%10)*100);
                     if(j==0 || j==2 || j==3)
                     {
-                        var pad=Pad(f);
-                        pad.UpdatePad(new SwitchProState { Connected=true,Buttons=(uint)random.Next(1<<24),
+                        var slot=PadSlot(f);
+                        slot.Pad.UpdatePad(new SwitchProState { Connected=true,Buttons=(uint)random.Next(1<<24),
                             LX=random.Next(4096),LY=random.Next(4096),RX=random.Next(4096),RY=random.Next(4096) });
-                        using(var probe=new PaintProbe(pad)) {}
+                        using(var probe=new PaintProbe(slot.Pad,slot.Bounds.Width,slot.Bounds.Height)) {}
                     }
                     Application.DoEvents();
                 }
@@ -333,21 +338,29 @@ static class UiProfile
     public static void CheckFit(MainForm f)
     {
         var view=Page(f);
-        if(view.HorizontalScroll.Visible) throw new Exception("Unexpected horizontal scrollbar "+view.ClientSize+" "+view.DisplayRectangle);
-        var labels=(System.Collections.Generic.List<Label>)Field(view,"captions").GetValue(view);
-        foreach(Control c in labels.Cast<Control>().Concat(view.Controls.Cast<Control>()).Concat(
-            ((Panel)Field(f,"sidebar").GetValue(f)).Controls.Cast<Control>()))
+        foreach(var item in view.Items)
         {
-            if(c is TextBox || c is PadView || c is SliderScope) continue;
-            int width=c.Width-c.Padding.Horizontal-(c is ComboBox || c is CheckBox?22:0);
-            var flags=TextFormatFlags.NoPrefix|(c is Label?TextFormatFlags.WordBreak:TextFormatFlags.SingleLine);
-            if(c is ComboBox) typeof(Control).GetMethod("OnEnter",Private).Invoke(c,new object[]{EventArgs.Empty});
-            foreach(string item in c is ComboBox combo?combo.Items.Cast<string>():new[]{c.Text})
+            if(item is UiPadSlot || item is UiScopeSlot || item is UiNativeSlot) continue;
+            int extra=item is UiDropdown dd ? Math.Max(18,Math.Min(dd.Bounds.Height,dd.Bounds.Width/4))+8
+                : item is UiToggle ? 24 : item.PadLeft+item.PadRight;
+            int width=item.Bounds.Width-extra;
+            var flags=TextFormatFlags.NoPrefix|(item is UiLabel?TextFormatFlags.WordBreak:TextFormatFlags.SingleLine);
+            var texts=item is UiDropdown d && d.Values!=null ? d.Values : new[]{item.Text};
+            foreach(string text in texts)
             {
-                var size=TextRenderer.MeasureText(item,c.Font,new Size(width,int.MaxValue),flags);
-                if(size.Width>width || size.Height>c.Height)
-                    throw new Exception($"FIT {size.Width}x{size.Height} in {width}x{c.Height} {item}");
+                var size=TextRenderer.MeasureText(text,item.Font,new Size(Math.Max(1,width),int.MaxValue),flags);
+                if(size.Width>width || size.Height>item.Bounds.Height)
+                    throw new Exception($"FIT {size.Width}x{size.Height} in {width}x{item.Bounds.Height} {text}");
             }
+        }
+        var side=Sidebar(f);
+        for(int i=0;i<side.NavTitles.Length;i++)
+        {
+            int width=side.NavRects[i].Width-side.NavPadLeft;
+            var size=TextRenderer.MeasureText(side.NavTitles[i],side.BodyFont,new Size(Math.Max(1,width),int.MaxValue),
+                TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
+            if(size.Width>width || size.Height>side.NavRects[i].Height)
+                throw new Exception($"FIT sidebar {size.Width}x{size.Height} in {width}x{side.NavRects[i].Height} {side.NavTitles[i]}");
         }
     }
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -402,21 +415,21 @@ static class UiProfile
                 f.Navigate(j);
                 Application.DoEvents();
                 var view=Page(f);
-                var hook=view.GetType().GetField("LiveInput");
-                var original=(Action<Snapshot>)hook.GetValue(view);
+                var canvas=Canvas(f);
+                var original=view.LiveInput;
                 var intervals=new Samples();
                 var cost=new Samples();
                 long prev=0;
                 int frames=0;
-                hook.SetValue(view,new Action<Snapshot>(state=>{
+                view.LiveInput=state=>{
                     long t=Now;
                     if(prev!=0) intervals.Add(Ms(t-prev));
                     prev=t;
                     original(state);
-                    view.Update();
+                    canvas.Update();
                     cost.Add(Ms(Now-t));
                     frames++;
-                }));
+                };
                 long start=Now;
                 double cpu=Cpu();
                 using(var end=new System.Windows.Forms.Timer {Interval=seconds*1000})
@@ -427,7 +440,7 @@ static class UiProfile
                 }
                 double dt=Ms(Now-start);
                 Console.WriteLine($"page {j} fps={frames*1000/dt:F1} cpu={100*(Cpu()-cpu)/dt:F1} {Resources()} interval {intervals} work {cost}");
-                hook.SetValue(view,original);
+                view.LiveInput=original;
             }
             if(typeof(MappingOptions).GetField("Japanese")!=null)
             {
@@ -435,10 +448,9 @@ static class UiProfile
                 var session=bridge.Read().Session;
                 foreach(int language in new[]{2,1,0})
                 {
-                    var combo=Page(f).Controls.OfType<ComboBox>().Single();
-                    combo.Focus();
-                    combo.SelectedIndex=language;
-                    typeof(ComboBox).GetMethod("OnSelectionChangeCommitted",Private).Invoke(combo,new object[]{EventArgs.Empty});
+                    var dd=Page(f).Items.OfType<UiDropdown>().Single();
+                    dd.SelectedIndex=language;
+                    dd.Selected(language);
                     Application.DoEvents();
                     if(!bridge.Read().Target || bridge.Read().Session!=session)
                         throw new Exception("Input interrupted on language switch");

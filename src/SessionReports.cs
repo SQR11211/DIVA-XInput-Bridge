@@ -42,8 +42,8 @@ namespace XInputBridge
                     calibration=0;
                     if (opening && usb && b[1]==1)
                     {
-                        startup=1;
-                        deadline=now+Stopwatch.Frequency/25;
+                        startup=16;
+                        deadline=now+Stopwatch.Frequency*15/100;
                     }
                     else if (!mode) startup=0;
                     if (factory && centered)
@@ -61,13 +61,20 @@ namespace XInputBridge
                 return ReportKind.Invalid;
             }
             replies=0;
-            // PG-SW056 idle reconnection capture: 81 01, counters 1..4 with both X at 4080.
-            if (startup!=0 && b[1]==startup && state.LX==4080 &&
-                state.RX==4080 && state.LY==StockSlider.CenterY && state.RY==StockSlider.CenterY)
+            // PG-SW056 cold replug self-test: contiguous run of both X at 4080 (with idle Y)
+            // immediately after 81 01, or at session open with low counter and no buttons pressed.
+            bool bothRight=state.LX==4080 && state.RX==4080 &&
+                state.LY==StockSlider.CenterY && state.RY==StockSlider.CenterY;
+            if (opening && bothRight && state.Buttons==0 && b[1]>=1 && b[1]<=12)
+            {
+                startup=16;
+                deadline=now+Stopwatch.Frequency*15/100;
+            }
+            if (startup>0 && bothRight && b[1]>=1 && b[1]<=20)
             {
                 state.LX=state.RX=StockSlider.CenterX;
                 Corrected++;
-                if (++startup>4) startup=0;
+                startup--;
             }
             else startup=0;
             // B12 cycles independently. Only the immediate run of zero LX after 603D qualifies.

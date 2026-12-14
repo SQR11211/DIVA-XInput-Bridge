@@ -10,6 +10,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -75,12 +76,28 @@ namespace XInputBridge
 
         internal sealed class Pad : IOutput
         {
+            [DllImport("xinput1_4.dll")] static extern int XInputGetState(int slot, out XInputState s);
+            [StructLayout(LayoutKind.Sequential)] struct XInputState { public uint Packet; public XUSB_REPORT Gamepad; }
+
             IntPtr client, target;
             bool bus, attached;
+            public bool NeutralVerified { get; private set; }
 
             static void Check(int result, string operation)
             {
                 if (result != ERROR_NONE) throw new IOException(operation + " 0x" + result.ToString("X8"));
+            }
+
+            static int SlotMask()
+            {
+                int mask = 0;
+                try
+                {
+                    for (int i = 0; i < 4; i++)
+                        if (XInputGetState(i, out _) == 0) mask |= 1 << i;
+                }
+                catch { return -1; }
+                return mask;
             }
 
             public void Open()
@@ -88,6 +105,7 @@ namespace XInputBridge
                 if (client != IntPtr.Zero) throw new InvalidOperationException("Already open");
                 if (!File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ViGEmClient.dll")))
                     throw new FileNotFoundException("ViGEmClient.dll (x64)");
+                int before = SlotMask();
                 client = vigem_alloc();
                 if (client == IntPtr.Zero) throw new IOException("vigem_alloc");
                 Check(vigem_connect(client), "ViGEmBus connect");
@@ -97,6 +115,51 @@ namespace XInputBridge
                 Check(vigem_target_add(client, target), "ViGEmBus add");
                 attached = true;
                 Send(default);
+                SyncInitialNeutral(before);
+            }
+
+            // ViGEmBus 1.21.442.0 initializes new X360 PDOs with non-zero resting stick values and
+            // ignores identical all-zero updates. A 1-LSB (0.003%) pulse -> 0 after xusb22 attaches
+            // forces Windows XInput to flush immediately to exact (0,0,0,0) with zero game impact.
+            void SyncInitialNeutral(int beforeMask)
+            {
+                NeutralVerified = false;
+                if (beforeMask < 0)
+                {
+                    Thread.Sleep(25);
+                    Send(new XUSB_REPORT { sThumbLX = 1 });
+                    Thread.Sleep(2);
+                    Send(default);
+                    return;
+                }
+                int slot = -1;
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 150 && slot < 0)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if ((beforeMask & (1 << i)) == 0 && XInputGetState(i, out _) == 0)
+                        {
+                            slot = i;
+                            break;
+                        }
+                    }
+                    if (slot < 0) Thread.Sleep(4);
+                }
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    if (slot >= 0 && XInputGetState(slot, out var st) == 0 && st.Gamepad.Equals(default(XUSB_REPORT)))
+                    {
+                        NeutralVerified = true;
+                        return;
+                    }
+                    Send(new XUSB_REPORT { sThumbLX = 1 });
+                    Thread.Sleep(2);
+                    Send(default);
+                    Thread.Sleep(10);
+                }
+                if (slot >= 0 && XInputGetState(slot, out var final) == 0 && final.Gamepad.Equals(default(XUSB_REPORT)))
+                    NeutralVerified = true;
             }
 
             public void Send(XUSB_REPORT r)
@@ -130,6 +193,7 @@ namespace XInputBridge
     #endregion
     interface IOutput : IDisposable
     {
+        bool NeutralVerified { get; }
         void Open();
         void Send(XUSB_REPORT r);
     }

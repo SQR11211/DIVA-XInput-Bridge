@@ -31,6 +31,7 @@ namespace XInputBridge
         readonly EventWaitHandle timer=new EventWaitHandle(false,EventResetMode.AutoReset);
         readonly Thread thread;
         volatile bool active, stopped;
+        volatile int rateHz = 60;
         IntPtr window;
         int posted;
 
@@ -44,10 +45,11 @@ namespace XInputBridge
         }
 
         public bool Running => thread!=null && thread.IsAlive;
-        public bool Set(IntPtr hwnd)
+        public bool Set(IntPtr hwnd, int hz = 60)
         {
             if(!Running) return false;
             window=hwnd;
+            rateHz=hz>0?hz:60;
             active=hwnd!=IntPtr.Zero;
             changed.Set();
             return active;
@@ -57,13 +59,13 @@ namespace XInputBridge
         void Pump()
         {
             var waits=new WaitHandle[]{changed,timer};
-            long step=Stopwatch.Frequency/60;
             while(!stopped)
             {
                 if(!active) { changed.WaitOne(); continue; }
                 long next=Stopwatch.GetTimestamp();
                 while(active && !stopped)
                 {
+                    long step=Stopwatch.Frequency/rateHz;
                     long now=Stopwatch.GetTimestamp();
                     next+=step;
                     if(next<=now) next=now+step;

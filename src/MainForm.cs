@@ -24,7 +24,10 @@ namespace XInputBridge
         static Color C(int n) => Color.FromArgb(255,Color.FromArgb(n));
         internal static readonly Color Blue=C(0x66c0f4), Ink=C(0xe5eaf0), Well=C(0x1c242e);
         static readonly Color Bg=C(0x171d25), Side=C(0x202731), Row=C(0x252f3c),
-            Muted=C(0xa7b5c5), Live=C(0x8bc53f), Selection=C(0x364c62), Warning=C(0xffbc78);
+            Muted=C(0xa7b5c5), Live=C(0x8bc53f), Selection=C(0x364c62), Warning=C(0xffbc78),
+            PrimaryBg=C(0x216698), HoverBg=C(0x456481),
+            ComboBorder=C(0x526478), ComboArrowBg=C(0xe5eaf0), ComboArrowFg=C(0x1c242e),
+            ScrollTrack=C(0x1c242e), ScrollThumb=C(0x4a5b6e), ScrollThumbHot=C(0x667d94);
         static readonly string[] Modes = {"—","NORMAL","ARCADE"};
         string SliderEngineName(int m) => m == 1 ? T("Enhanced (NORMAL)", "Enhanced (NORMAL)","Enhanced NORMAL")
             : m == 2 ? T("Enhanced (ARCADE)", "Enhanced (ARCADE)","Enhanced ARCADE") : "Stock";
@@ -44,139 +47,18 @@ namespace XInputBridge
         bool paced;
         readonly Timer clock = new Timer();
         NotifyIcon tray;
-        readonly Panel sidebar = new Panel { Dock=DockStyle.Left, BackColor=Side, AutoScroll=true };
-        sealed class View : Panel
-        {
-            public Action<Snapshot> LiveInput, State, Numbers, Statistics, Packet;
-            public Action LeavePage;
-            readonly List<Action<Graphics,Rectangle>> painters=new List<Action<Graphics,Rectangle>>();
-            readonly List<Label> captions=new List<Label>();
-            readonly ToolTip tips=new ToolTip();
-            Label hover;
-
-            public View()
-            {
-                Dock=DockStyle.Fill;
-                AutoScroll=true;
-                Visible=false;
-                BackColor=Bg;
-                ResizeRedraw=true;
-            }
-            public void AddBand(Rectangle initial, Color color, int inset, int gap, int[] weights, Control[] cells)
-            {
-                var bounds=initial;
-                void LayoutCells()
-                {
-                    bounds.Width=Math.Max(1,ClientSize.Width-initial.X*2-gap*2);
-                    int x=bounds.Left+inset, width=bounds.Width-inset*2-gap*(cells.Length-1);
-                    for(int i=0;i<cells.Length;i++)
-                    {
-                        var c=cells[i];
-                        int w=i==cells.Length-1?bounds.Right-inset-x:width*weights[i]/100;
-                        int h=c is Button?gap*4+gap/4:c is ComboBox?c.Height:bounds.Height;
-                        var pos=c is Label?Point.Empty:AutoScrollPosition;
-                        c.SetBounds(x+pos.X,bounds.Y+(bounds.Height-h)/2+pos.Y,Math.Max(1,w),h);
-                        x+=gap+w;
-                    }
-                }
-                foreach(var c in cells)
-                {
-                    if(c is Label label)
-                    {
-                        captions.Add(label);
-                        void Dirty(object sender,EventArgs args)
-                        {
-                            if(!Visible) return;
-                            var area=label.Bounds;
-                            area.Offset(AutoScrollPosition);
-                            Invalidate(area);
-                        }
-                        label.TextChanged+=Dirty;
-                        label.ForeColorChanged+=Dirty;
-                    }
-                    else
-                    {
-                        if(c is CheckBox) c.BackColor=color;
-                        Controls.Add(c);
-                    }
-                }
-                LayoutCells();
-                arrange+=LayoutCells;
-                painters.Add((g,clip)=>{
-                    var row=bounds;
-                    row.Offset(AutoScrollPosition);
-                    if(!row.IntersectsWith(clip)) return;
-                    if(color!=Bg) using(var fill=new SolidBrush(color)) g.FillRectangle(fill,row);
-                    foreach(var c in cells)
-                    {
-                        if(!(c is Label label)) continue;
-                        var box=label.Bounds;
-                        box.Offset(AutoScrollPosition);
-                        if(!box.IntersectsWith(clip)) continue;
-                        TextRenderer.DrawText(g,label.Text,label.Font,box,label.ForeColor,
-                            TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|
-                            TextFormatFlags.EndEllipsis|TextFormatFlags.PreserveGraphicsClipping);
-                    }
-                });
-            }
-            Action arrange;
-            int lastWidth;
-            protected override void OnLayout(LayoutEventArgs e)
-            {
-                // Update absolute cell bounds before AutoScroll measures the content.
-                if(lastWidth!=ClientSize.Width)
-                {
-                    lastWidth=ClientSize.Width;
-                    arrange?.Invoke();
-                }
-                base.OnLayout(e);
-                if(lastWidth!=ClientSize.Width)
-                {
-                    lastWidth=ClientSize.Width;
-                    arrange?.Invoke();
-                }
-            }
-            protected override void OnPaintBackground(PaintEventArgs e)
-            {
-                base.OnPaintBackground(e);
-                foreach(var paint in painters) paint(e.Graphics,e.ClipRectangle);
-            }
-            protected override void OnMouseMove(MouseEventArgs e)
-            {
-                base.OnMouseMove(e);
-                var p=new Point(e.X-AutoScrollPosition.X,e.Y-AutoScrollPosition.Y);
-                foreach(var label in captions)
-                {
-                    if(!label.Bounds.Contains(p)) continue;
-                    if(hover==label) return;
-                    hover=label;
-                    var size=TextRenderer.MeasureText(label.Text,label.Font,new Size(label.Width,int.MaxValue),
-                        TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
-                    tips.SetToolTip(this,size.Height>label.Height || size.Width>label.Width?label.Text:null);
-                    return;
-                }
-                if(hover!=null) { hover=null; tips.SetToolTip(this,null); }
-            }
-            protected override void Dispose(bool disposing)
-            {
-                if(disposing)
-                {
-                    tips.Dispose();
-                    foreach(var label in captions) label.Dispose();
-                    captions.Clear();
-                }
-                base.Dispose(disposing);
-            }
-        }
-        readonly View[] pages=new View[7];
-        readonly Button[] navigation=new Button[7];
-        View page;
+        readonly SidebarSurface sidebar;
+        readonly PageCanvas canvas;
+        readonly IMessageFilter wheelFilter;
+        DropdownPopup dropdownPopup;
+        readonly PageModel[] pages=new PageModel[7];
+        PageModel page;
         long nextFrame,nextNumbers,nextStats,nextPacket;
         Snapshot previous;
         bool firstUpdate,wasRunning;
         static readonly string[] LifeNames={"未連接","連接中","已連接","正在恢復","連線錯誤","正在結束"};
-        static void ShowText(Control c,string text) { if (c.Text!=text) c.Text=text; }
-        static void Tint(Control c,Color color) { if (c.ForeColor!=color) c.ForeColor=color; }
+        static void ShowText(UiItem c,string text) { if (c.Text!=text) c.Text=text; }
+        static void Tint(UiItem c,Color color) { c.SetForeColor(color); }
         readonly byte[] raw = new byte[64];
         Font emphasis, heading, mono;
         bool japaneseFont;
@@ -188,8 +70,8 @@ namespace XInputBridge
         int position, selection;
         bool running, quitting, ready;
         string configError;
-        Label status;
         Recording pending;
+        bool? startupEnabledCache;
         string T(string zh,string en,string ja) => o.Japanese ? ja : o.English ? en : zh;
         static readonly string[] JapaneseLife={"未接続","接続中","接続済み","再接続中","接続エラー","終了中"};
         string Target(int index) => index==0 ? T("停用","Off","無効") : MappingOptions.Targets[index];
@@ -217,8 +99,18 @@ namespace XInputBridge
             ClientSize=new Size(D(1020),D(706));
             var work=Screen.PrimaryScreen.WorkingArea;
             if (testScale==0) Size=new Size(Math.Min(Width,work.Width),Math.Min(Height,work.Height));
-            sidebar.Width=D(198);
+
+            sidebar=new SidebarSurface(Side,Selection,HoverBg,Ink,Blue,Muted) { Width=D(198) };
+            sidebar.OnSelect=target=>Navigate(target);
+            canvas=new PageCanvas(Bg,ScrollTrack,ScrollThumb,ScrollThumbHot,D(14));
+            canvas.OpenDropdown=ShowDropdown;
+            canvas.UserActivity=()=>{ lastActivity=Stopwatch.GetTimestamp(); if(canvas.IsSmoothScrolling) StartDisplay(); };
+            wheelFilter=new WheelRouter(this);
+            Application.AddMessageFilter(wheelFilter);
+            Controls.Add(canvas);
             Controls.Add(sidebar);
+            ConfigureSidebar();
+
             running=o.Auto && !offline;
             var initial=o.Copy();
             initial.Auto=running;
@@ -237,6 +129,7 @@ namespace XInputBridge
                 if(testScale==0)
                 {
                     PrepareViews();
+                    PrefetchStartupState();
                     warmup.Tick+=WarmNext;
                     warmup.Start();
                 }
@@ -247,33 +140,76 @@ namespace XInputBridge
                 if (WindowState==FormWindowState.Minimized)
                 {
                     StopDisplay();
+                    for(int i=0;i<pages.Length;i++) if(i!=selection) pages[i]?.ReleaseCache();
                     if (o.Tray) { if(tray==null) BuildTray(); tray.Visible=true; Hide(); }
                 }
                 else if (Visible && !quitting && !clock.Enabled) { RefreshNow(); StartDisplay(); }
             };
         }
 
-        // Compile the large page builders after first paint. No controls, handles,
-        // application data or settings are accessed from the pool thread.
+        void PrefetchStartupState()
+        {
+            string startup=Startup, appName=Text;
+            System.Threading.ThreadPool.QueueUserWorkItem(_=>{
+                try
+                {
+                    bool enabled=(string)Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,appName,null)==startup;
+                    startupEnabledCache=enabled;
+                }
+                catch { startupEnabledCache=false; }
+            });
+        }
+
+        // Compile the page builders off the UI thread after first paint.
         static void PrepareViews()
         {
             System.Threading.ThreadPool.QueueUserWorkItem(_=>{
-                foreach(string name in new[]{nameof(Slider),nameof(LayoutPage),nameof(Settings),nameof(Choice),
+                foreach(string name in new[]{nameof(Slider),nameof(LayoutPage),nameof(Settings),
                     nameof(Test),nameof(Axes),nameof(Diagnostics),nameof(About)})
                 {
                     var method=typeof(MainForm).GetMethod(name,System.Reflection.BindingFlags.Instance|
                         System.Reflection.BindingFlags.NonPublic);
-                    System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                    if(method!=null) System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(method.MethodHandle);
                 }
             });
         }
 
+        sealed class WheelRouter : IMessageFilter
+        {
+            readonly MainForm form;
+            public WheelRouter(MainForm form) { this.form = form; }
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg != 0x020A || form.quitting || !form.Visible || !form.canvas.IsHandleCreated) return false;
+                if (form.dropdownPopup != null && form.dropdownPopup.IsOpen) return false;
+                var pt = form.canvas.PointToClient(Cursor.Position);
+                if (!form.canvas.ClientRectangle.Contains(pt)) return false;
+                // Let Diagnostics log TextBox scroll itself when the cursor is directly over it.
+                if (form.page != null)
+                {
+                    for (int i = 0; i < form.page.Natives.Count; i++)
+                    {
+                        var n = form.page.Natives[i].Native;
+                        if (n.Visible && n.Bounds.Contains(pt)) return false;
+                    }
+                }
+                int delta = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+                form.canvas.HandleWheel(delta);
+                return true;
+            }
+        }
+
+        bool NeedHighRate => page!=null && (page.LiveInput!=null || canvas.IsSmoothScrolling);
+
         void StartDisplay()
         {
             if(quitting || !Visible || WindowState==FormWindowState.Minimized) return;
-            if(frames==null && page.LiveInput!=null) frames=new FrameClock();
-            paced=frames!=null && frames.Set(page.LiveInput!=null?Handle:IntPtr.Zero);
-            clock.Interval=paced?500:page.LiveInput!=null?15:selection==5?100:200;
+            bool scrolling=canvas.IsSmoothScrolling;
+            bool high=NeedHighRate;
+            int hz=scrolling?120:60;
+            if(frames==null && high) frames=new FrameClock();
+            paced=frames!=null && frames.Set(high?Handle:IntPtr.Zero,hz);
+            clock.Interval=paced?500:scrolling?8:high?15:selection==5?100:200;
             clock.Start();
         }
         void StopDisplay()
@@ -329,11 +265,14 @@ namespace XInputBridge
             {
                 ready=false;
                 quitting=true;
+                Application.RemoveMessageFilter(wheelFilter);
                 if(writeTask!=null || unsaved) FlushSettings();
                 saveDelay.Dispose();
                 warmup.Dispose();
                 frames?.Dispose();
                 clock.Dispose();
+                dropdownPopup?.Dispose();
+                for(int i=0;i<pages.Length;i++) { pages[i]?.Dispose(); pages[i]=null; }
                 if(tray!=null) tray.Visible=false;
                 tray?.ContextMenuStrip?.Dispose();
                 tray?.Dispose();
@@ -367,10 +306,7 @@ namespace XInputBridge
         void Safe(Action action)
         {
             try { action(); }
-            catch (Exception e)
-            {
-                Report(e);
-            }
+            catch (Exception e) { Report(e); }
         }
 
         void Report(Exception e)
@@ -384,7 +320,6 @@ namespace XInputBridge
                 MessageBoxButtons.OK,MessageBoxIcon.Warning);
         }
 
-        // Keep the original device and OS details for exported support logs.
         internal string Fatal(Exception e) =>
             T("程式發生錯誤，已停止轉譯。","An error stopped translation.","エラーのため変換を停止しました。")+
             Environment.NewLine+Localize(e.Message);
@@ -472,47 +407,35 @@ namespace XInputBridge
             FinishWrite();
         }
 
-        static void Empty(Control c)
+        void ShowDropdown(UiDropdown dd, Rectangle rect)
         {
-            while (c.Controls.Count>0) c.Controls[0].Dispose();
+            if(dropdownPopup==null) dropdownPopup=new DropdownPopup(Well,Selection,Ink,Font);
+            dropdownPopup.Show(dd,canvas,rect,dd.Values,dd.SelectedIndex,Font,D(24),idx=>{
+                if(idx==dd.SelectedIndex) return;
+                dd.SelectedIndex=idx;
+                Safe(()=>dd.Selected?.Invoke(idx));
+            });
         }
 
-        Label LabelOf(string text,Color color,Font font=null) => new Label {
-            AutoEllipsis=false, Text=text, TextAlign=ContentAlignment.MiddleLeft,
-            ForeColor=color, Font=font??Font, UseMnemonic=false, BackColor=Color.Transparent
+        void ShowButtonPopup(UiButton anchor, string[] values, int selected, Action<int> commit)
+        {
+            if(dropdownPopup==null) dropdownPopup=new DropdownPopup(Well,Selection,Ink,Font);
+            var r=anchor.Bounds;
+            r.Offset(0,-page.ScrollY);
+            dropdownPopup.Show(anchor,canvas,r,values,selected,Font,D(24),idx=>Safe(()=>commit(idx)));
+        }
+
+        UiLabel LabelOf(string text,Color color,Font font=null) => new UiLabel {
+            Text=text, ForeColor=color, Font=font??Font
         };
 
-        sealed class FlatButton : Button
-        {
-            bool hovered;
-            protected override void OnMouseEnter(EventArgs e) { hovered=true; base.OnMouseEnter(e); Invalidate(); }
-            protected override void OnMouseLeave(EventArgs e) { hovered=false; base.OnMouseLeave(e); Invalidate(); }
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                var bg=hovered && Enabled?FlatAppearance.MouseOverBackColor:BackColor;
-                e.Graphics.Clear(bg);
-                var rect=new Rectangle(Padding.Left,0,Width-Padding.Horizontal,Height);
-                TextRenderer.DrawText(e.Graphics,Text,Font,rect,Enabled?ForeColor:Muted,
-                    TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|
-                    (TextAlign==ContentAlignment.MiddleLeft?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter));
-                if(Padding.Right>0)
-                    TextRenderer.DrawText(e.Graphics,"▾",Font,ClientRectangle,Blue,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
-                if(Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics,ClientRectangle,Ink,bg);
-            }
-        }
+        UiButton ButtonOf(string caption,Action action,bool primary=false) => new UiButton {
+            Text=caption, BackColor=primary?PrimaryBg:Selection, HoverColor=HoverBg,
+            ForeColor=Ink, DisabledColor=Muted, ArrowColor=Blue, Font=emphasis,
+            Click=()=>Safe(action)
+        };
 
-        Button ButtonOf(string caption,Action action,bool primary=false)
-        {
-            var b=new FlatButton { Text=caption, FlatStyle=FlatStyle.Flat, BackColor=primary?C(0x216698):Selection,
-                ForeColor=Ink, Cursor=Cursors.Hand, UseMnemonic=false, Font=emphasis };
-            b.FlatAppearance.BorderSize=0;
-            b.FlatAppearance.MouseOverBackColor=C(0x456481);
-            b.Click+=(s,e)=>Safe(action);
-            return b;
-        }
-
-        // Full width horizontal bands. Columns share unused space on resize.
-        void Band(int h,Color color,int[] weights,params Control[] controls)
+        void Band(int h,Color color,int[] weights,params UiItem[] controls)
         {
             page.AddBand(new Rectangle(D(26),D(position),0,D(h)),color,color==Bg?0:D(14),D(8),weights,controls);
             position+=h+1;
@@ -525,90 +448,44 @@ namespace XInputBridge
             position+=10;
             Band(36,Bg,null,LabelOf(text,Blue,emphasis));
         }
-        Label Value(string name,int height=40)
+        UiLabel Value(string name,int height=40)
         {
             var v=LabelOf("—",Ink);
             Band(height,Row,new[]{40},LabelOf(name,Muted),v);
             return v;
         }
-        void Actions(params Button[] buttons) =>
+        void Actions(params UiButton[] buttons) =>
             Band(48,Bg,Enumerable.Repeat(100/buttons.Length,buttons.Length).ToArray(),buttons);
         void Toggle(string title,bool value,Action<bool> set)
         {
-            var c=new CheckBox { Text="  "+title, Checked=value, Padding=new Padding(D(2),0,0,0),
-                ForeColor=Ink, Cursor=Cursors.Hand };
-            c.Click+=(s,e)=>Safe(()=>{set(c.Checked); Save();});
+            var c=new UiToggle {
+                Text=title, Checked=value, BackColor=Row, ForeColor=Ink, Font=Font, PadLeft=D(2),
+                Toggled=v=>Safe(()=>{set(v); Save();})
+            };
             Band(44,Row,null,c);
         }
-        // Native drop-down lists populate their edit and list windows synchronously.
-        // Keep the selected item ready for paint, materialize the list on focus.
-        ComboBox Choice(string[] values,int index,Action<int> set)
+        UiDropdown Choice(string[] values,int index,Action<int> set)
         {
-            var combo=new ComboBox { DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=D(22),DropDownStyle=ComboBoxStyle.DropDownList,FlatStyle=FlatStyle.Flat,
-                BackColor=Well, ForeColor=Ink, MaxDropDownItems=12 };
-            combo.DrawItem+=(s,e)=>{
-                if (e.Index<0) return;
-                using (var fill=new SolidBrush((e.State & DrawItemState.Selected)!=0 ? Selection : Well))
-                    e.Graphics.FillRectangle(fill,e.Bounds);
-                TextRenderer.DrawText(e.Graphics,(string)combo.Items[e.Index],Font,e.Bounds,Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);
+            int safeIndex=Math.Max(0,Math.Min(values.Length-1,index));
+            var dd=new UiDropdown {
+                Values=values, BackColor=Well, HoverColor=C(0x283442), ForeColor=Ink,
+                BorderColor=ComboBorder, ArrowBackColor=ComboArrowBg, ArrowForeColor=ComboArrowFg,
+                Font=Font, BoxHeight=D(28),
+                Selected=v=>Safe(()=>set(v))
             };
-            combo.Font=Font;
-            combo.Items.Add(values[index]);
-            combo.SelectedIndex=0;
-            void Populate(object sender,EventArgs e)
-            {
-                combo.Enter-=Populate;
-                combo.DropDown-=Populate;
-                combo.BeginUpdate();
-                try
-                {
-                    combo.Items.Clear();
-                    combo.Items.AddRange(values);
-                    combo.SelectedIndex=index;
-                }
-                finally { combo.EndUpdate(); }
-            }
-            combo.Enter+=Populate;
-            combo.DropDown+=Populate;
-            combo.SelectionChangeCommitted+=(s,e)=>Safe(()=>set(combo.SelectedIndex));
-            return combo;
+            dd.SelectedIndex=safeIndex;
+            return dd;
         }
 
-        void Sidebar()
+        void ConfigureSidebar()
         {
-            sidebar.SuspendLayout();
-            Empty(sidebar);
-            var title=LabelOf("DIVA  /  XInput",Ink,emphasis);
-            title.SetBounds(D(22),D(14),D(166),D(36));
-            sidebar.Controls.Add(title);
-            int y=63;
-            var names=Titles;
-            for (int i=0;i<names.Length;i++)
-            {
-                if (i==0 || i==4)
-                {
-                    var group=LabelOf(i==0?T("控制器","CONTROLLER","コントローラー"):T("系統","SYSTEM","システム"),Muted);
-                    group.SetBounds(D(22),D(y),D(150),D(33));
-                    sidebar.Controls.Add(group);
-                    y+=35;
-                }
-                int target=i;
-                var btn=ButtonOf(names[i],()=>Navigate(target));
-                btn.SetBounds(D(10),D(y),D(178),D(41));
-                btn.TextAlign=ContentAlignment.MiddleLeft;
-                btn.Padding=new Padding(D(9),0,0,0);
-                navigation[i]=btn;
-                btn.BackColor=Side;
-                btn.Font=Font;
-                sidebar.Controls.Add(btn);
-                y+=43+(i==3?14:0);
-            }
-            status=LabelOf("",Muted);
-            status.SetBounds(D(22),D(y+24),D(168),D(37));
-            sidebar.Controls.Add(status);
+            sidebar.Configure(Font,emphasis,
+                T("控制器","CONTROLLER","コントローラー"),
+                T("系統","SYSTEM","システム"),
+                Titles,D);
             if(tray!=null) BuildTray();
-            sidebar.ResumeLayout();
         }
+
         void BuildTray()
         {
             tray?.ContextMenuStrip?.Dispose();
@@ -623,106 +500,66 @@ namespace XInputBridge
             tray.ContextMenuStrip=menu;
         }
 
-        void SelectButton(int index,bool active)
-        {
-            var b=navigation[index];
-            b.BackColor=active?Selection:Side;
-            b.ForeColor=active?Blue:Ink;
-            b.Font=active?emphasis:Font;
-        }
-
         void Rebuild(int index,bool all=false)
         {
+            dropdownPopup?.Close();
+            if(all || index==selection) canvas.SetPage(null);
             for (int i=0;i<pages.Length;i++)
             {
                 if (!all && i!=index) continue;
                 pages[i]?.Dispose();
                 pages[i]=null;
             }
+            page=null;
             if (all)
             {
-                Empty(sidebar);
                 ApplyFont();
-                status=null;
+                ConfigureSidebar();
                 warmIndex=0;
-                warmup.Start();
+                if(ready && Visible) warmup.Start();
             }
             Navigate(index);
         }
 
+        // Single-surface instant navigation: zero ShowWindow/HideWindow or child-HWND churn.
         internal void Navigate(int index)
         {
             if (page!=null && page==pages[index]) return;
             lastActivity=Stopwatch.GetTimestamp();
-            SuspendLayout();
-            try
-            {
-                if (status==null) Sidebar();
-                if (page!=null && !page.IsDisposed)
-                {
-                    page.LeavePage?.Invoke();
-                    // Keep the previous page painted until the next view is ready.
-                    SelectButton(selection,false);
-                }
-                var old=page;
-                selection=index;
-                SelectButton(index,true);
-                page=pages[index]??CreatePage(index);
-                page.Show();
-                if(old!=null && !old.IsDisposed) old.Hide();
-                if(ready) StartDisplay();
-                RefreshNow();
-            }
-            finally { ResumeLayout(); }
+            dropdownPopup?.Close();
+            if (page!=null && !page.IsDisposed) page.LeavePage?.Invoke();
+            selection=index;
+            sidebar.SelectedIndex=index;
+            page=pages[index]??CreatePage(index);
+            canvas.SetPage(page, RefreshNow);
+            if(ready) StartDisplay();
         }
 
-        View CreatePage(int index)
+        PageModel CreatePage(int index)
         {
             var current=page;
             try
             {
-                page=new View { Size=new Size(ClientSize.Width-sidebar.Width,ClientSize.Height) };
-                page.SuspendLayout();
+                page=new PageModel { Host=canvas };
                 BuildPage(index);
-                Controls.Add(page);
-                page.BringToFront();
-                page.ResumeLayout();
                 return pages[index]=page;
             }
             finally { page=current; }
         }
 
-        // Only prefetch while idle. Yield between pages and between small batches
-        // of native handles. The active page and its refresh callbacks never change.
-        readonly Timer warmup=new Timer { Interval=80 };
-        readonly int[] warmOrder={1,2,3,5,6};
+        // Prewarm page models and their cached 32bppPArgb surfaces during idle slices (0 HWNDs).
+        readonly Timer warmup=new Timer { Interval=60 };
+        readonly int[] warmOrder={1,2,3,4,5,6};
         int warmIndex;
         long lastActivity;
         void WarmNext(object sender,EventArgs args)
         {
             if(!Visible || quitting || WindowState==FormWindowState.Minimized ||
-                Stopwatch.GetTimestamp()-lastActivity<Stopwatch.Frequency/5) return;
+                Stopwatch.GetTimestamp()-lastActivity<Stopwatch.Frequency/6) return;
             if(warmIndex>=warmOrder.Length) { warmup.Stop(); return; }
-            int index=warmOrder[warmIndex];
-            var view=pages[index];
-            if(view==null)
-            {
-                SuspendLayout();
-                try { CreatePage(index); }
-                finally { ResumeLayout(false); }
-                return;
-            }
-            if(!view.Visible)
-            {
-                long start=Stopwatch.GetTimestamp();
-                foreach(Control child in view.Controls)
-                {
-                    if(child.IsHandleCreated) continue;
-                    _=child.Handle;
-                    if(Stopwatch.GetTimestamp()-start>Stopwatch.Frequency/300) return;
-                }
-            }
-            warmIndex++;
+            int index=warmOrder[warmIndex++];
+            var view=pages[index]??CreatePage(index);
+            canvas.PrewarmPage(view);
         }
 
         void BuildPage(int index)
@@ -741,7 +578,7 @@ namespace XInputBridge
                 case 5: Diagnostics(); break;
                 case 6: About(); break;
             }
-            page.AutoScrollMinSize=new Size(0,D(position+20));
+            page.ContentHeight=D(position+20);
         }
 
         void RefreshNow()
@@ -761,15 +598,18 @@ namespace XInputBridge
 
         void UpdateScreen()
         {
-            if (quitting || WindowState==FormWindowState.Minimized) return;
+            if (quitting || WindowState==FormWindowState.Minimized || page==null) return;
+            bool wasScroll=canvas.IsSmoothScrolling;
+            if(wasScroll && !canvas.StepSmoothScroll()) StartDisplay();
+            if(canvas.IsSmoothScrolling) return; // Keep 120 Hz scroll frames dedicated to silky scrolling!
             long now=Stopwatch.GetTimestamp();
             bool packet=page.Packet!=null && Due(now,ref nextPacket,10);
             var s=bridge.Read(packet?raw:null);
             bool changed=firstUpdate || wasRunning!=running || s.Life!=previous.Life;
             if (changed)
             {
-                ShowText(status,"●  "+(running?LifeText(s.Life):T("已停止","Stopped","停止中")));
-                Tint(status,s.Life==Life.Connected?Live:s.Life==Life.Error?Warning:Muted);
+                sidebar.SetStatus("●  "+(running?LifeText(s.Life):T("已停止","Stopped","停止中")),
+                    s.Life==Life.Connected?Live:s.Life==Life.Error?Warning:Muted);
             }
             if (changed || s.Usb!=previous.Usb || s.Target!=previous.Target || s.Error!=previous.Error || s.AwaitingAction!=previous.AwaitingAction)
                 page.State?.Invoke(s);
@@ -787,7 +627,7 @@ namespace XInputBridge
         void Pad(int h)
         {
             var pad=new PadView(o);
-            Band(h,Well,null,pad);
+            Band(h,Well,null,new UiPadSlot(pad));
             if (!noPaint) page.LiveInput=s=>pad.UpdatePad(s.Input);
         }
 
@@ -795,7 +635,7 @@ namespace XInputBridge
         void Overview()
         {
             var action=ButtonOf("",()=>{running=!running; bridge.Enable(running);},true);
-            action.Enabled=!offline;
+            action.SetEnabled(!offline);
             Band(52,Bg,new[]{67},LabelOf("iPega PG-SW056",Ink,emphasis),action);
             Pad(267);
             Line(T("橫條顯示 LX / RX 軸偏移，無法區分觸碰和搖桿。","Bars show LX / RX deflection. Sticks and touch share these axes.","バーは LX / RX の値です。スティックとタッチの区別はできません。"),40);
@@ -853,13 +693,11 @@ namespace XInputBridge
             long cycle=0,session=0;
             var prompt=LabelOf("",Blue);
 
-            var keys=new List<Label>();
-            var sources=new List<Label>();
-            var learn=new List<Button>();
-            // One keyboard-accessible menu instead of creating 18 native combo boxes.
-            ContextMenuStrip targets=null;
-            page.Disposed+=(s,e)=>targets?.Dispose();
-            var choices=new Button[o.Bits.Length];
+            var keys=new List<UiLabel>();
+            var sources=new List<UiLabel>();
+            var learn=new List<UiButton>();
+            var choices=new UiButton[o.Bits.Length];
+            var targetNames=Enumerable.Range(0,MappingOptions.Targets.Length).Select(Target).ToArray();
             void RefreshBindings()
             {
                 for(int k=0;k<choices.Length;k++)
@@ -877,27 +715,9 @@ namespace XInputBridge
             }),ButtonOf(T("還原預設","Reset keys","初期化"),()=>{o.Bits=(int[])standard.Bits.Clone();o.Map=(int[])standard.Map.Clone();Save();RefreshBindings();}),
             ButtonOf(T("匯入","Import","読み込み"),()=>ProfileFile(false)),ButtonOf(T("匯出","Export","書き出し"),()=>ProfileFile(true)));
             Band(38,Bg,null,prompt);
-            int editing=-1;
-            void EnsureMenu()
-            {
-                if(targets!=null) return;
-                targets=new ContextMenuStrip { ShowImageMargin=false, ShowCheckMargin=true, Font=Font };
-                for(int i=0;i<MappingOptions.Targets.Length;i++)
-                {
-                    int target=i;
-                    targets.Items.Add(Target(i),null,(s,e)=>Safe(()=>{
-                        if (editing<0 || o.Map[editing]==target) return;
-                        o.Map[editing]=target;
-                        ShowText(choices[editing],Target(target));
-                        Save();
-                        UpdateName();
-                        Tint(prompt,Live);
-                        ShowText(prompt,T("已套用自訂配置","Custom mapping applied","割り当てを変更しました"));
-                    }));
-                }
-            }
             int[] widths={23,23,30};
             Band(36,Well,widths,LabelOf(T("實體鍵","Button","本体ボタン"),Muted),LabelOf("HID",Muted),LabelOf("XInput",Muted),LabelOf(T("來源","Source","入力元"),Muted));
+            var pageRef=page;
             for(int i=0;i<o.Bits.Length;i++)
             {
                 int k=i;
@@ -905,26 +725,29 @@ namespace XInputBridge
                 keys.Add(name);
                 var detect=ButtonOf(T("辨識","Learn","検出"),()=>{
                     var snap=bridge.Read();
-                    learning=learning==k?-1:k; prompt.ForeColor=Blue;
+                    learning=learning==k?-1:k; Tint(prompt,Blue);
                     cycle=snap.Cycle; session=snap.Session;
                 });
                 learn.Add(detect);
-                var combo=choices[k]=ButtonOf(Target(o.Map[k]),()=>{
-                    EnsureMenu();
-                    editing=k;
-                    for(int j=0;j<targets.Items.Count;j++)
-                        ((ToolStripMenuItem)targets.Items[j]).Checked=j==o.Map[k];
-                    targets.MinimumSize=new Size(choices[k].Width,0);
-                    targets.Show(choices[k],0,choices[k].Height);
+                UiButton combo=null;
+                combo=choices[k]=ButtonOf(Target(o.Map[k]),()=>{
+                    ShowButtonPopup(combo,targetNames,o.Map[k],target=>{
+                        if(o.Map[k]==target) return;
+                        o.Map[k]=target;
+                        ShowText(combo,Target(target));
+                        Save();
+                        UpdateName();
+                        Tint(prompt,Live);
+                        ShowText(prompt,T("已套用自訂配置","Custom mapping applied","割り当てを変更しました"));
+                    });
                 });
                 combo.AccessibleName=MappingOptions.PhysicalLabel(k)+"  XInput";
                 combo.Font=Font;
                 combo.BackColor=Well;
                 combo.TextAlign=ContentAlignment.MiddleLeft;
-                combo.Padding=new Padding(D(7),0,D(16),0);
-                combo.KeyDown+=(sender,e)=>{
-                    if (e.KeyCode==Keys.Down || e.KeyCode==Keys.F4) { combo.PerformClick(); e.Handled=true; }
-                };
+                combo.PadLeft=D(7);
+                combo.PadRight=D(16);
+                combo.HasArrow=true;
                 var source=LabelOf(Bit(o.Bits[k]),Muted,mono);
                 sources.Add(source);
                 Band(44,Row,widths,name,source,combo,detect);
@@ -939,7 +762,7 @@ namespace XInputBridge
                     {
                         Tint(keys[k],s.Input.Held(o.Bits[k])?Live:Ink);
                         if (!update) continue;
-                        if (learn[k].Enabled!=s.Input.Connected) learn[k].Enabled=s.Input.Connected;
+                        learn[k].SetEnabled(s.Input.Connected);
                         ShowText(learn[k],learning==k?T("取消","Cancel","キャンセル"):T("辨識","Learn","検出"));
                     }
                 shown=learning;
@@ -957,7 +780,7 @@ namespace XInputBridge
                 if (old>=0 && old!=index) message+=T("   交換來源  ","   Swap with  ","   入力元を交換する相手　 ")+MappingOptions.PhysicalLabel(old);
                 message+="\n"+T("套用此按鍵配置？","Apply this mapping?","この割り当てを適用しますか？");
                 BeginInvoke(new Action(()=>{
-                    if (selection!=1 || quitting || prompt.IsDisposed) return;
+                    if (selection!=1 || quitting || pageRef.IsDisposed) return;
                     if (MessageBox.Show(this,message,Text,MessageBoxButtons.OKCancel)==DialogResult.OK)
                     {
                         o.Bind(index,s.Released);
@@ -1006,7 +829,7 @@ namespace XInputBridge
             Band(76, Bg, null, subtitle);
             Pad(210);
             var scope = new SliderScope { AccessibleName=T("滑條訊號波形","Slider signal history","スライダーの波形") };
-            Band(116, Well, null, scope);
+            Band(116, Well, null, new UiScopeSlot(scope));
             Line(T("波形：灰線 = 原始 LX / RX，藍線 = 左輸出，綠線 = 右輸出。",
                 "Scope: grey = raw LX / RX, blue = left output, green = right output.","灰は LX / RX の入力、青は左の出力、緑は右の出力です。"), 46);
             Axes();
@@ -1066,9 +889,9 @@ namespace XInputBridge
                 "Enhanced ARCADE improves the original slider behavior but remains limited by the stock firmware's signal characteristics. Certain slide movements may be less responsive or accurate than in Enhanced NORMAL.",
                 "Enhanced ARCADE は純正スライダーの動作を改善していますが、純正ファームウェアの信号特性による制限が残っています。一部のスライド操作では、Enhanced NORMAL よりも反応や精度が劣る場合があります。"), 126);
 
-            int[] holdValues = Enumerable.Range(2, 19).Select(i => i * 10).ToArray(); // 20..200 ms
-            int[] pulseValues = Enumerable.Range(0, 9).Select(i => i * 8).ToArray(); // 0..64 ms
-            int[] outValues = Enumerable.Range(10, 11).Select(i => i * 5).ToArray(); // 50..100 %
+            int[] holdValues = Enumerable.Range(2, 19).Select(i => i * 10).ToArray();
+            int[] pulseValues = Enumerable.Range(0, 9).Select(i => i * 8).ToArray();
+            int[] outValues = Enumerable.Range(10, 11).Select(i => i * 5).ToArray();
             int Nearest(int[] arr, int val)
             {
                 int best = 0, dist = int.MaxValue;
@@ -1129,7 +952,7 @@ namespace XInputBridge
             var sent=Value(T("虛擬按鍵","Virtual buttons","仮想ボタン"),70);
             var recent=Value(T("最近放開的單鍵","Last single release","最後に離したボタン"));
             Line(T("綠色代表按下，灰色代表放開。按鍵名稱依目前配置顯示。","Green means pressed. Grey means released. Labels follow your profile.","緑は押しているボタン、灰色は離しているボタンです。現在の割り当てで表示します。"),60);
-            var labels=new List<Label>();
+            var labels=new List<UiLabel>();
             for (int i=0;i<18;i+=6)
             {
                 var cells=Enumerable.Range(i,6).Select(k=>LabelOf(MappingOptions.PhysicalLabel(k),Muted,emphasis)).ToArray();
@@ -1179,7 +1002,8 @@ namespace XInputBridge
             Toggle(T("自動重連與熱插拔","Reconnect on device arrival","接続を検出したら自動で再接続する"),o.Reconnect,v=>o.Reconnect=v);
             Toggle(T("最小化至系統匣，運行時關閉視窗也收至系統匣","Minimize to tray and keep running on close","最小化時はタスクトレイに格納し、変換中は閉じても動作を続ける"),o.Tray,v=>o.Tray=v);
             Safe(()=>{
-                bool enabled=(string)Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,Text,null)==Startup;
+                bool enabled=startupEnabledCache ?? ((string)Registry.GetValue(@"HKEY_CURRENT_USER\"+RunKey,Text,null)==Startup);
+                startupEnabledCache=enabled;
                 Toggle(T("登入 Windows 時啟動","Launch at Windows sign-in","Windows へのサインイン時に起動する"),enabled,v=>{
                     try
                     {
@@ -1188,26 +1012,32 @@ namespace XInputBridge
                             if (v) key.SetValue(Text,Startup);
                             else if ((string)key.GetValue(Text)==Startup) key.DeleteValue(Text,false);
                         }
+                        startupEnabledCache=v;
                     }
-                    finally { BeginInvoke(new Action(()=>Rebuild(4))); }
+                    catch
+                    {
+                        startupEnabledCache=null;
+                        BeginInvoke(new Action(()=>Rebuild(4)));
+                        throw;
+                    }
                 });
             });
             Band(46,Row,new[]{45},LabelOf(T("介面語言","Language","表示言語"),Ink),
                 Choice(new[]{"繁體中文","English","日本語"},o.Japanese?2:o.English?1:0,v=>{
-                    o.Japanese=v==2; o.English=v==1; Save(false); BeginInvoke(new Action(()=>Rebuild(4,true)));
+                    o.Japanese=v==2; o.English=v==1; Save(false); FlushSettings(); BeginInvoke(new Action(()=>Rebuild(4,true)));
                 }));
             Section(T("輸出後端","Output backend","出力設定"));
             Value(T("虛擬手把","Virtual gamepad","仮想ゲームパッド")).Text="ViGEmBus   /   Xbox 360";
             Toggle(T("啟用 LT / RT 數位扳機","Enable digital LT / RT","LT / RT をデジタル入力として使う"),o.TriggerFromZLZR,v=>o.TriggerFromZLZR=v);
             var rescan=ButtonOf(T("重新連接","Reconnect","再接続"),()=>{running=true;bridge.Enable(true);});
-            rescan.Enabled=!offline;
+            rescan.SetEnabled(!offline);
             Actions(rescan,ButtonOf(T("驅動下載頁","Driver releases","ドライバー入手"),
                 ()=>Process.Start("https://github.com/nefarius/ViGEmBus/releases")),ExportLog());
             Line(T("安裝或修復 ViGEmBus 後請重新連接。","Reconnect after installing or repairing ViGEmBus.","ViGEmBus をインストールまたは修復した後、再接続してください。"));
             Actions(ButtonOf(T("停止並結束程式","Stop and exit","停止して終了"),Quit));
         }
 
-        Button ExportLog() => ButtonOf(T("匯出日誌","Export log","ログを書き出す"),()=>{
+        UiButton ExportLog() => ButtonOf(T("匯出日誌","Export log","ログを書き出す"),()=>{
             using (var dialog=new SaveFileDialog{ Title=T("匯出日誌","Export log","ログの書き出し"), Filter=T("日誌","Log","ログ")+"|*.log", FileName="DIVA.log" })
                 if (dialog.ShowDialog(this)==DialogResult.OK) File.WriteAllText(dialog.FileName,bridge.Log);
         });
@@ -1234,8 +1064,8 @@ namespace XInputBridge
             Line(T("擷取上限 15,000 筆。請先標記硬體模式，結束前儲存 CSV。","Limit 15,000 reports. Set the hardware label first. Save before exit.","最大 15,000 件。先に本体のモードを記録し、終了前に CSV を保存してください。"),60);
             Section(T("連線紀錄","Connection log","接続ログ"));
             var log=new TextBox { Multiline=true, ReadOnly=true, BorderStyle=BorderStyle.None,
-                BackColor=Well, ForeColor=Ink, ScrollBars=ScrollBars.Vertical,Font=mono };
-            Band(175,Well,null,log);
+                BackColor=Well, ForeColor=Ink, ScrollBars=ScrollBars.Vertical, Font=mono, Visible=false };
+            Band(175,Well,null,new UiNativeSlot(log));
             int length=-1,revision=-1;
             var previousRaw=new byte[64];
             var digits=new char[64*3+4];
@@ -1270,7 +1100,7 @@ namespace XInputBridge
                 id=raw[0];
                 int n=bridge.Recorded;
                 bool enabled=n>=0 || pending!=null || s.Usb;
-                if (record.Enabled!=enabled) record.Enabled=enabled;
+                record.SetEnabled(enabled);
                 ShowText(record,pending!=null?T("儲存 CSV","Save CSV","CSV を保存"):n<0?T("開始擷取","Record HID","記録を開始"):T("停止並儲存  ","Stop and save  ","停止して保存　 ")+n);
                 int current=bridge.LogRevision;
                 if (current==revision) return;
@@ -1284,7 +1114,7 @@ namespace XInputBridge
 
         void About()
         {
-            Section("DIVA XInput Bridge   /   v1.1.0");
+            Section("DIVA XInput Bridge   /   v1.2.0");
             Line(T("Project DIVA 專用 Windows x64 控制器轉譯工具。",
                 "Windows x64 controller bridge for Project DIVA.","Project DIVA 用のコントローラー変換ツール（Windows x64）"));
             Value(T("目標機型","Target model","対応機種")).Text="iPega PG-SW056";

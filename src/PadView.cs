@@ -56,6 +56,7 @@ namespace XInputBridge
         readonly Font letter = new Font("Segoe UI",55,FontStyle.Bold,GraphicsUnit.Pixel);
         readonly StringFormat format = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center };
         Bitmap panel;
+        readonly NativeBackBuffer panelDdb = new NativeBackBuffer();
         readonly Bitmap[] highlights=new Bitmap[20];
         float scale;
         int left,top;
@@ -78,6 +79,7 @@ namespace XInputBridge
         {
             panel?.Dispose();
             panel=null;
+            panelDdb.Dispose();
             for(int i=0;i<highlights.Length;i++)
             {
                 highlights[i]?.Dispose();
@@ -85,14 +87,28 @@ namespace XInputBridge
             }
         }
 
+        int viewWidth, viewHeight;
+        internal Action<Rectangle> OnDirty;
+
         // Only the fitted illustration needs storage. Changing the side margins is free.
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            float fit=Math.Min(Width/646f,Height/382f);
+            SetViewport(Width, Height);
+        }
+        internal void SetViewport(int w, int h)
+        {
+            viewWidth = w; viewHeight = h;
+            if (w <= 0 || h <= 0) { scale = 0; return; }
+            float fit=Math.Min(w/646f,h/382f);
             if (fit!=scale) { ClearImages(); scale=fit; }
-            left=(Width-(int)Math.Ceiling(646*scale))/2;
-            top=(Height-(int)Math.Ceiling(382*scale))/2;
+            left=(w-(int)Math.Ceiling(646*scale))/2;
+            top=(h-(int)Math.Ceiling(382*scale))/2;
+        }
+        void Dirty(Rectangle r)
+        {
+            if (OnDirty != null) OnDirty(r);
+            else Invalidate(r);
         }
         Rectangle Pixels(int x,int y,int w,int h) => Rectangle.FromLTRB(
             left+(int)(x*scale)-2,top+(int)(y*scale)-2,
@@ -118,15 +134,19 @@ namespace XInputBridge
             uint diff=old.Buttons^s.Buttons;
             if (diff!=0)
                 for (int i=0;i<options.Bits.Length;i++)
-                    if ((diff & (1u<<options.Bits[i]))!=0) Invalidate(KeyArea(i));
+                    if ((diff & (1u<<options.Bits[i]))!=0) Dirty(KeyArea(i));
             bool connection=s.Connected!=old.Connected;
-            if (connection || old.LX!=s.LX || old.LY!=s.LY) Invalidate(KeyArea(14));
-            if (connection || old.RX!=s.RX || old.RY!=s.RY) Invalidate(KeyArea(15));
-            if (connection || old.LX!=s.LX) Invalidate(Pixels(60,179,260,20));
-            if (connection || old.RX!=s.RX) Invalidate(Pixels(326,179,260,20));
+            if (connection || old.LX!=s.LX || old.LY!=s.LY) Dirty(KeyArea(14));
+            if (connection || old.RX!=s.RX || old.RY!=s.RY) Dirty(KeyArea(15));
+            if (connection || old.LX!=s.LX) Dirty(Pixels(60,179,260,20));
+            if (connection || old.RX!=s.RX) Dirty(Pixels(326,179,260,20));
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnPaint(PaintEventArgs e) => Render(e.Graphics, e.ClipRectangle);
+
+        internal void Render(Graphics g, Rectangle clipRect) => Render(g, clipRect, IntPtr.Zero, 0, 0);
+
+        internal void Render(Graphics g, Rectangle clipRect, IntPtr hostHwnd, int originX, int originY)
         {
             if (scale<=0) return;
             if (panel==null)
@@ -145,11 +165,18 @@ namespace XInputBridge
                     panel=bitmap;
                 }
                 catch { bitmap.Dispose(); throw; }
+                if (hostHwnd != IntPtr.Zero && panelDdb.Ensure(hostHwnd, panel.Width, panel.Height))
+                {
+                    using (var pg = Graphics.FromHdc(panelDdb.Hdc))
+                        pg.DrawImageUnscaled(panel, 0, 0);
+                }
             }
-            var g=e.Graphics;
-            var clip=Rectangle.Intersect(e.ClipRectangle,new Rectangle(left,top,panel.Width,panel.Height));
+            var clip=Rectangle.Intersect(clipRect,new Rectangle(left,top,panel.Width,panel.Height));
             if (clip.IsEmpty) return;
-            g.DrawImage(panel,clip,clip.X-left,clip.Y-top,clip.Width,clip.Height,GraphicsUnit.Pixel);
+            if (panelDdb.Hdc != IntPtr.Zero)
+                panelDdb.PresentAt(g, originX + clip.X, originY + clip.Y, clip.Width, clip.Height, clip.X - left, clip.Y - top);
+            else
+                g.DrawImage(panel,clip,clip.X-left,clip.Y-top,clip.Width,clip.Height,GraphicsUnit.Pixel);
             for (int i=0;i<18;i++)
             {
                 bool down=input.Held(options.Bits[i]);
@@ -165,6 +192,7 @@ namespace XInputBridge
                 g.DrawImageUnscaled(highlights[slot],area.Location);
             }
             if (!input.Connected) return;
+            var saved=g.Save();
             g.TranslateTransform(left,top);
             g.ScaleTransform(scale,scale);
             for (int i=0;i<2;i++)
@@ -174,6 +202,7 @@ namespace XInputBridge
                 if (offset!=0 && clip.IntersectsWith(Pixels(x-130,179,260,20)))
                     g.FillRectangle(accent,x+Math.Min(0,offset),181,Math.Abs(offset),16);
             }
+            g.Restore(saved);
         }
 
         // Transparent, tightly bounded sprites keep glyph rasterization off the hot path.

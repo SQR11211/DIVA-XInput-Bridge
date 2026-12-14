@@ -1,4 +1,4 @@
-// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+﻿// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -88,7 +88,7 @@ namespace XInputBridge
             find = discover;
             create = backend;
             requested = o.Auto;
-            worker = new Thread(Run) { Name = "HID to XInput", IsBackground = true };
+            worker = new Thread(Run) { Name = "HID to XInput", IsBackground = true, Priority = ThreadPriority.AboveNormal };
             worker.Start();
         }
 
@@ -261,8 +261,8 @@ namespace XInputBridge
             long window = Stopwatch.GetTimestamp();
             int count = 0, invalid = 0, stableWindows = 0;
             uint held = 0;
-            bool first = true, armed = false;
-            bool awaitingAction=pad!=null;
+            bool first = true, armed = false, paused = false;
+            bool awaitingAction=pad!=null && !pad.NeutralVerified;
             var reports=new SessionReports();
             var slider=new EnhancedSlider();
             long lastInputTick=0;
@@ -272,6 +272,39 @@ namespace XInputBridge
                 int n = device.Read(packet);
                 long start = Stopwatch.GetTimestamp();
                 if (change.WaitOne(0)) return;
+                if (n == 0)
+                {
+                    slider.Reset();
+                    lastInputTick = 0;
+                    pad?.Send(default);
+                    lock (sync)
+                    {
+                        if (!paused) { paused = true; Note("HID stream paused"); }
+                        armed = false;
+                        held = 0;
+                        count = 0;
+                        window = start;
+                        state.Target = pad != null;
+                        state.Output = default;
+                        state.Slider = default;
+                        state.Hz = 0;
+                        state.Milliseconds = 0;
+                        if (state.Input.Connected)
+                        {
+                            state.Input.Buttons = 0;
+                            state.Input.LX = StockSlider.CenterX;
+                            state.Input.LY = StockSlider.CenterY;
+                            state.Input.RX = StockSlider.CenterX;
+                            state.Input.RY = StockSlider.CenterY;
+                        }
+                    }
+                    continue;
+                }
+                if (paused)
+                {
+                    paused = false;
+                    Note("HID stream resumed");
+                }
                 var kind=reports.Read(packet,n,start,out var input);
                 if (kind==ReportKind.Reply)
                 {

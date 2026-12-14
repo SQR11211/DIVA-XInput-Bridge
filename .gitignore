@@ -7,4 +7,5 @@
 *.ini
 *.csv
 *.png
+!/docs/screenshots/*.png
 .vs/

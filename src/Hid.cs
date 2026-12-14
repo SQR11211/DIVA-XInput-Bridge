@@ -98,6 +98,7 @@ namespace XInputBridge
         [DllImport("hid.dll")] public static extern bool HidD_GetPreparsedData(IntPtr h, out IntPtr p);
         [DllImport("hid.dll")] public static extern bool HidD_FreePreparsedData(IntPtr p);
         [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr p, ref HIDP_CAPS caps);
+        [DllImport("hid.dll", SetLastError = true)] public static extern bool HidD_SetNumInputBuffers(IntPtr h, uint count);
 
         [DllImport("setupapi.dll", SetLastError=true, CharSet = CharSet.Unicode)]
         public static extern IntPtr SetupDiGetClassDevs(ref Guid g, IntPtr e, IntPtr hwnd, int flags);
@@ -242,6 +243,7 @@ namespace XInputBridge
                 bool writable = handle != new IntPtr(-1);
                 if (!writable) handle = Open(device, HidNative.GENERIC_READ);
                 if (handle == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception();
+                HidNative.HidD_SetNumInputBuffers(handle, 64);
                 buffer = Marshal.AllocHGlobal(64);
                 ov = HidNative.OverlappedNew(done.SafeWaitHandle.DangerousGetHandle());
                 // Preserve the supplied board's startup sequence, once per open.
@@ -275,7 +277,7 @@ namespace XInputBridge
         {
             int n = Transfer(false);
             if (n < 0 || n > 64) throw new IOException("HID length " + n);
-            Marshal.Copy(buffer, report, 0, n);
+            if (n > 0) Marshal.Copy(buffer, report, 0, n);
             return n;
         }
 
@@ -285,13 +287,14 @@ namespace XInputBridge
             done.Reset();
             Marshal.WriteInt64(ov, 0, 0);
             Marshal.WriteInt64(ov, 8, 0);
-            int count;
+            int count = 0;
             bool ok = write ? HidNative.WriteFile(handle, buffer, 64, out count, ov)
                             : HidNative.ReadFile(handle, buffer, 64, out count, ov);
             if (ok) return count;
             int error = Marshal.GetLastWin32Error();
             if (error != HidNative.ERROR_IO_PENDING) throw new System.ComponentModel.Win32Exception(error);
             int signal = -1;
+            bool completedOnCancel = false;
             try
             {
                 signal = WaitForMultipleObjects(2, events, false, write ? 300 : 150);
@@ -306,12 +309,23 @@ namespace XInputBridge
                     int code = Marshal.GetLastWin32Error();
                     bool completed = HidNative.GetOverlappedResult(handle, ov, out count, true);
                     int result = Marshal.GetLastWin32Error();
+                    completedOnCancel = completed;
                     if (!cancelled && code != 1168) throw new System.ComponentModel.Win32Exception(code);
                     if (!completed && result != 995) throw new System.ComponentModel.Win32Exception(result);
                 }
             }
             if (signal == 0) throw new OperationCanceledException();
-            if (signal != 1) throw new TimeoutException(write ? "HID handshake timeout" : "No HID report for 150 ms");
+            if (signal != 1)
+            {
+                if (write) throw new TimeoutException("HID handshake timeout");
+                if (completedOnCancel && count > 0) return count;
+                // Windows 11 overlays (e.g. Xbox Game Bar triggered by Home/Guide) temporarily pause HID
+                // report delivery to background processes while the USB device remains attached.
+                var attr = new HIDD_ATTRIBUTES { Size = Marshal.SizeOf(typeof(HIDD_ATTRIBUTES)) };
+                if (!HidNative.HidD_GetAttributes(handle, ref attr) || attr.VendorID != 0x057E || attr.ProductID != 0x2009)
+                    throw new System.ComponentModel.Win32Exception(1167);
+                return 0;
+            }
             if (!HidNative.GetOverlappedResult(handle, ov, out count, false))
                 throw new System.ComponentModel.Win32Exception();
             return count;

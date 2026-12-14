@@ -35,6 +35,10 @@ namespace XInputBridge
         readonly Pen outRightPen = new Pen(Color.FromArgb(139, 197, 63), 2.2f);
         readonly Brush textBrush = new SolidBrush(Color.FromArgb(167, 181, 197));
         readonly Font labelFont = new Font("Consolas", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
+        Bitmap backdrop;
+        readonly NativeBackBuffer backdropDdb = new NativeBackBuffer();
+        int viewWidth, viewHeight;
+        internal Action<Rectangle> OnDirty;
         bool released;
 
         public SliderScope()
@@ -49,6 +53,9 @@ namespace XInputBridge
             if (disposing && !released)
             {
                 released = true;
+                backdrop?.Dispose();
+                backdrop = null;
+                backdropDdb.Dispose();
                 grid.Dispose();
                 divider.Dispose();
                 rawPen.Dispose();
@@ -58,6 +65,22 @@ namespace XInputBridge
                 labelFont.Dispose();
             }
             base.Dispose(disposing);
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            SetViewport(ClientSize.Width, ClientSize.Height);
+        }
+
+        internal void SetViewport(int w, int h)
+        {
+            if (viewWidth == w && viewHeight == h) return;
+            viewWidth = w;
+            viewHeight = h;
+            backdrop?.Dispose();
+            backdrop = null;
+            backdropDdb.Dispose();
         }
 
         public void Push(Snapshot s)
@@ -82,15 +105,28 @@ namespace XInputBridge
             head = (head + 1) % Capacity;
             if (count < Capacity) count++;
             hasData = s.Input.Connected;
-            Invalidate();
+            if (OnDirty != null)
+            {
+                if (viewWidth > 0 && viewHeight > 0) OnDirty(new Rectangle(0, 0, viewWidth, viewHeight));
+            }
+            else Invalidate();
         }
 
         static float Clamp(float v) => v < -1f ? -1f : (v > 1f ? 1f : v);
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
-            int w = ClientSize.Width, h = ClientSize.Height;
+            if (viewWidth != ClientSize.Width || viewHeight != ClientSize.Height)
+                SetViewport(ClientSize.Width, ClientSize.Height);
+            Render(e.Graphics, e.ClipRectangle);
+        }
+
+        internal void Render(Graphics g, Rectangle clipRect) => Render(g, clipRect, IntPtr.Zero, 0, 0);
+
+        internal void Render(Graphics g, Rectangle clipRect, IntPtr hostHwnd, int originX, int originY)
+        {
+            int w = viewWidth > 0 ? viewWidth : ClientSize.Width;
+            int h = viewHeight > 0 ? viewHeight : ClientSize.Height;
             if (w <= 4 || h <= 8) return;
 
             int padLeft = 36, padRight = 8, padY = 6;
@@ -100,19 +136,51 @@ namespace XInputBridge
             int botMid = padY + halfH + halfH / 2;
             float amp = Math.Max(4f, halfH * 0.42f);
 
-            g.DrawLine(grid, padLeft, topMid, padLeft + plotW, topMid);
-            g.DrawLine(grid, padLeft, botMid, padLeft + plotW, botMid);
-            g.DrawLine(divider, padLeft, padY + halfH, padLeft + plotW, padY + halfH);
+            if (hostHwnd != IntPtr.Zero && backdropDdb.Hdc == IntPtr.Zero && backdropDdb.Ensure(hostHwnd, w, h))
+            {
+                using (var bg = Graphics.FromHdc(backdropDdb.Hdc))
+                {
+                    bg.FillRectangle(BrushCache.Get(MainForm.Well), 0, 0, w, h);
+                    bg.DrawLine(grid, padLeft, topMid, padLeft + plotW, topMid);
+                    bg.DrawLine(grid, padLeft, botMid, padLeft + plotW, botMid);
+                    bg.DrawLine(divider, padLeft, padY + halfH, padLeft + plotW, padY + halfH);
+                    bg.DrawString("LX", labelFont, textBrush, 6, topMid - 6);
+                    bg.DrawString("RX", labelFont, textBrush, 6, botMid - 6);
+                }
+            }
+            else if (backdropDdb.Hdc == IntPtr.Zero && backdrop == null)
+            {
+                var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try
+                {
+                    using (var bg = Graphics.FromImage(bmp))
+                    {
+                        bg.Clear(MainForm.Well);
+                        bg.DrawLine(grid, padLeft, topMid, padLeft + plotW, topMid);
+                        bg.DrawLine(grid, padLeft, botMid, padLeft + plotW, botMid);
+                        bg.DrawLine(divider, padLeft, padY + halfH, padLeft + plotW, padY + halfH);
+                        bg.DrawString("LX", labelFont, textBrush, 6, topMid - 6);
+                        bg.DrawString("RX", labelFont, textBrush, 6, botMid - 6);
+                    }
+                    backdrop = bmp;
+                }
+                catch { bmp.Dispose(); throw; }
+            }
 
-            g.DrawString("LX", labelFont, textBrush, 6, topMid - 6);
-            g.DrawString("RX", labelFont, textBrush, 6, botMid - 6);
+            var clip = Rectangle.Intersect(clipRect, new Rectangle(0, 0, w, h));
+            if (clip.IsEmpty) return;
+            if (backdropDdb.Hdc != IntPtr.Zero)
+                backdropDdb.PresentAt(g, originX + clip.X, originY + clip.Y, clip.Width, clip.Height, clip.X, clip.Y);
+            else
+                g.DrawImage(backdrop, clip, clip.X, clip.Y, clip.Width, clip.Height, GraphicsUnit.Pixel);
 
             if (count < 2) return;
             var oldMode = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.SmoothingMode = SmoothingMode.HighSpeed;
             DrawTrace(g, rawL, rawPen, padLeft, plotW, topMid, amp);
-            DrawTrace(g, outL, outLeftPen, padLeft, plotW, topMid, amp);
             DrawTrace(g, rawR, rawPen, padLeft, plotW, botMid, amp);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            DrawTrace(g, outL, outLeftPen, padLeft, plotW, topMid, amp);
             DrawTrace(g, outR, outRightPen, padLeft, plotW, botMid, amp);
             g.SmoothingMode = oldMode;
 

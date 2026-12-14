@@ -41,11 +41,12 @@ class Tests
     {
         public WaitHandle Stop;
         public volatile byte[] Data = Frame(15);
-        public volatile bool Fail;
+        public volatile bool Fail, Pause;
         public int Read(byte[] b)
         {
             if (Stop.WaitOne(2)) throw new OperationCanceledException();
             if (Fail) throw new IOException("USB gone");
+            if (Pause) return 0;
             Buffer.BlockCopy(Data,0,b,0,64);
             return 64;
         }
@@ -56,6 +57,7 @@ class Tests
         public int Live, Peak, Closed, Stuck;
         public volatile bool Fail;
         public XUSB_REPORT Report;
+        public bool NeutralVerified => true;
         public void Open() { Peak = Math.Max(++Live, Peak); }
         public void Send(XUSB_REPORT r)
         {
@@ -93,6 +95,16 @@ class Tests
             Assert(bridge.Exchange(null).Count >= 3, "record");
             input.Data = Frame(15);
             Until(() => bridge.Read().Output.wButtons != 0, "hold");
+            // OS overlay (e.g. Xbox Game Bar) pausing HID delivery must neutralize without detaching ViGEm.
+            long pauseSession = bridge.Read().Session;
+            input.Pause = true;
+            Until(() => bridge.Read().Output.wButtons == 0 && bridge.Read().Hz == 0, "overlay pause neutral");
+            Assert(bridge.Read().Life == Life.Connected && bridge.Read().Target && bridge.Read().Session == pauseSession && bridge.Read().Bad == 0, "overlay pause keeps target");
+            input.Data = Frame(2);
+            input.Pause = false;
+            Until(() => bridge.Read().Output.wButtons == ViGEm.Y && bridge.Read().Session == pauseSession, "overlay resume");
+            input.Data = Frame(15);
+            Until(() => bridge.Read().Output.wButtons != 0, "hold before disconnect");
             Volatile.Write(ref present, 0);
             input.Fail = true;
             Until(() => bridge.Read().Life == Life.Disconnected, "disconnect");
@@ -143,11 +155,11 @@ class Tests
         Reply(usb);
         var frame=Frame(2);
         frame[6]=frame[9]=240; frame[7]=frame[10]=15;
-        for (byte i=1;i<=5;i++)
+        for (byte i=1;i<=17;i++)
         {
-            frame[1]=i; frame[12]=(byte)(9+i);
+            frame[1]=i; frame[12]=(byte)(9+(i%4));
             var r=Input(frame);
-            Assert(r.LX==(i<=4?2048:4080) && r.LX==r.RX && r.Buttons==2,"startup axes only");
+            Assert(r.LX==(i<=16?2048:4080) && r.LX==r.RX && r.Buttons==2,"startup axes only");
         }
         Input(Frame());
         Reply(ack);
@@ -159,7 +171,7 @@ class Tests
             var r=Input(left);
             Assert(r.LX==(phase<=11?2048:0) && r.RX==3840 && r.Buttons==15,"reply transient");
         }
-        Assert(stream.Corrected==7 && left[7]==0 && frame[7]==15,"original bytes preserved");
+        Assert(stream.Corrected==19 && left[7]==0 && frame[7]==15,"original bytes preserved");
         left[12]=9;
         Reply(ack);
         Assert(Input(left).LX==0,"already holding left");

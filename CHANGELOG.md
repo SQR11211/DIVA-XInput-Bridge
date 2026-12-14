@@ -1,5 +1,15 @@
 # 更新紀錄 / 更新履歴 / Changelog
 
+## v1.2.0
+
+- 重構為單一原生 DDB 繪製架構（外觀不變），大幅改善切頁流暢度與 120 Hz 平滑滾輪捲動、點擊展開中的下拉選單可直接收回，並依程式語系動態切換「已在執行中」提示。修復初次連線非零軸偏移、USB 冷重插瞬間右偏，以及按 HOME 開啟 Windows 覆蓋介面（如 Xbox Game Bar）時的 150 ms 逾時斷線問題。
+- 外観を維持したまま単一サーフェスのネイティブ DDB 描画へ刷新し、画面切り替えと 120 Hz スムーズスクロールを大幅に改善しました。ドロップダウンの再クリック閉じや多言語の多重起動通知に対応し、初回接続時の軸ずれ、USB コールド再接続時の右振れ、HOME 押下（Xbox Game Bar 表示）時の 150 ms タイムアウト切断を修正しました。
+
+- Refactored UI rendering to a single-surface native DDB compositor (preserving visual styling) for much faster page switching, 120 Hz smooth wheel scrolling, toggle-to-close dropdowns, and localized single-instance alerts.
+- Fixed initial virtual Xbox 360 non-zero axis offset via automatic neutral sync verified with `XInputGetState`.
+- Expanded USB cold-replug startup burst filtering (including sessions without `0x81 0x01` prefix).
+- Handled Windows 11 overlay HID delivery pauses (e.g. pressing HOME / Xbox Game Bar) by neutralizing output without detaching ViGEm and resuming seamlessly when the overlay closes.
+
 ## v1.1.0
 
 - 支援日文與即時語言切換，改善頁面切換和輸入顯示。新增兩種加強滑條模式、參數設定及波形。未指定模式時預設為 Stock。實體搖桿限制見 README。
