@@ -122,9 +122,9 @@ v1.2.0 は日本語・繁体字中国語・英語に対応し、純正スライ�
 
 1. Windows x64 と .NET Framework 4.8 が必要です。ZIP 全体を書き込み可能なフォルダーへ展開し、`XInputBridge.exe` と `ViGEmClient.dll` を同じ場所に置きます。
 2. 出力には [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) が必要です（別途インストール。正常動作中なら再導入不要、開発元はサポート終了済み）。
-3. コントローラーを 1 台だけ USB データケーブルで接続します。接続時は HOME を押さず、初期化が終わるまでスライダーに触れないでください。
+3. コントローラーを 1 台だけ USB データケーブルで直接接続します。接続時は HOME を押さず、セルフチェックが終わるまでスライダーに触れないでください。057E:2009、Usage 01/04、入力・出力レポート各 64 bytes のデバイスのみを受け付けます。同じ識別 ID を使用する他のデバイスとは区別できない場合があります。同型のデバイスを 2 台同時に接続しないでください。
 4. `XInputBridge.exe` を起動し、「概要」で USB と Xbox 360 が接続済みか確認し、「入力テスト」で各ボタンと軸を確認してからゲームを起動します。
-5. メニューが二重に動く場合は、ゲームごとの Steam Input を無効にし、他の変換ソフトを終了してください。
+5. 入力が重複する場合は、該当ゲームの Steam Input を無効にし、他の変換ツールを終了して、ゲームが仮想コントローラーからの入力のみを受け取っていることを確認してください。本プログラムは物理 HID デバイスを隠さず、システムのデバイスフィルタリングも変更しません。入力が押されたままになる場合は、「変換を停止」をクリックし、「診断」を確認してください。
 
 ### 操作とテスト
 
@@ -193,9 +193,9 @@ Download `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` and its `.sha256` file from the
 
 1. Requires Windows x64 and .NET Framework 4.8. Extract the entire ZIP to a writable folder and keep `XInputBridge.exe` and `ViGEmClient.dll` together.
 2. Output requires [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) (installed separately; keep an existing working installation; upstream is archived).
-3. Connect one controller with a USB data cable. Leave HOME and the slider untouched during startup.
+3. Connect one controller directly using a USB data cable. Do not press HOME when connecting it, and do not touch the slider during the self-check. Only devices with VID/PID 057E:2009, Usage 01/04, and 64-byte input and output reports are accepted. Other devices sharing this identifier may be indistinguishable. Do not connect two devices of the same model at the same time.
 4. Launch `XInputBridge.exe`, confirm both USB and Xbox 360 are connected on Overview, verify buttons and axes in Input test, then start the game.
-5. If menu selections move twice, disable Steam Input for the game and close other input translators.
+5. If duplicate inputs occur, disable Steam Input for the game, close other input translators, and ensure the game receives input only from the virtual controller. This program does not hide the physical HID device or modify system device filtering. If an input gets stuck, click “Stop” and check “Diagnostics.”
 
 ### Controls and testing
 
