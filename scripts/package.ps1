@@ -1,4 +1,4 @@
-﻿﻿# Copyright (c) 2026 SQR11211.
+﻿# Copyright (c) 2026 SQR11211.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # This file is part of DIVA XInput Bridge.
