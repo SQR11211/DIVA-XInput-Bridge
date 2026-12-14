@@ -1,4 +1,4 @@
-// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// Copyright (c) 2026 SQR11211.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -1121,7 +1121,7 @@ namespace XInputBridge
             Value(T("主機板","Board","基板")).Text="BM-945(SW056)-V1.1";
             Value(T("執行環境","Runtime","動作環境")).Text=".NET Framework 4.8   /   WinForms";
             Section(T("自由軟體授權","Free software license","フリーソフトウェアのライセンス"));
-            Line("Copyright (c) 2026 DIVA XInput Bridge copyright holder.",48);
+            Line("Copyright (c) 2026 SQR11211.",48);
             Line("GNU GPL v3.0 or later   /   GPL-3.0-or-later");
             Line(T("可依 GPL 條款修改及再散布。本程式不提供擔保。全文見 LICENSE。",
                 "You may modify and redistribute under the GPL. No warranty. See LICENSE.","GPL に基づき改変・再配布できます。無保証です。全文は LICENSE をご覧ください。"),58);

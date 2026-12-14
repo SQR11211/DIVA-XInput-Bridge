@@ -95,7 +95,7 @@ GitHub 預設的 **Source code (zip)** 內含專案原始碼、測試與建置�
 
 ### 授權與來源
 
-Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+Copyright (c) 2026 SQR11211.
 
 自 v1.0.0 起，本專案自有程式與後續開發採 GNU GPL 第 3 版或任何後續版本（SPDX `GPL-3.0-or-later`）。可依該授權使用、修改與再散布，包含商業用途。本程式不提供擔保。完整條文請見 [LICENSE](LICENSE)。
 
@@ -172,6 +172,8 @@ USB 機器を使ったテストはゲームと変換ソフトを終了してか�
 
 ### ライセンスとソース
 
+Copyright (c) 2026 SQR11211.
+
 本プロジェクトは GNU GPL バージョン 3 またはそれ以降のバージョン（`GPL-3.0-or-later`）で配布し、無保証です。GitHub の **Source code (zip)** に本体のソース、テスト、ビルドスクリプトが含まれます。[ViGEmClient のソースとビルドファイル](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) は別途ダウンロードできます。ViGEmClient は MIT、別途導入する ViGEmBus は BSD-3-Clause のままです。
 
 [LICENSE](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt) · [Changelog](CHANGELOG.md)
@@ -240,6 +242,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 The restore script extracts only the reviewed x64 DLL and verifies its SHA-256. Close the game and other bridge instances before live tests. Keep captures and settings private.
 
 ### License and source
+
+Copyright (c) 2026 SQR11211.
 
 The project is distributed under GNU GPL version 3 or any later version (`GPL-3.0-or-later`), without warranty. Download GitHub’s **Source code (zip)** for the project source, tests and build scripts. Download the [ViGEmClient source and build files](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) separately. ViGEmClient retains its MIT license. The separately installed ViGEmBus retains BSD-3-Clause.
 

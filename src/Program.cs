@@ -1,4 +1,4 @@
-// Copyright (c) 2026 DIVA XInput Bridge copyright holder.
+// Copyright (c) 2026 SQR11211.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // This file is part of DIVA XInput Bridge.
@@ -15,7 +15,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
-[assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 DIVA XInput Bridge copyright holder.")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 SQR11211.")]
 [assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 [assembly: System.Reflection.AssemblyInformationalVersion("1.2.0")]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
