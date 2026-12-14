@@ -71,7 +71,7 @@ v1.2.0 提供繁體中文、英文及日文介面，保留原廠滑條行為，�
 - **診斷與封包擷取**　「診斷」顯示最近收到的封包、有效報告率、解析至 ViGEm 回傳耗時及生命週期。「校正」計數代表符合重連瞬態特徵的報告數。CSV 保留未修正的原始封包。畫面顯示程式送出值，Windows 或遊戲的實際讀值需另外核對。最新 250 筆事件可匯出。按「開始擷取」後最多保留 15,000 筆，按「停止並儲存」寫入 CSV。請在離開程式前存檔。分享前檢查內容。
 - **系統匣與移除**　預設最小化或運行中關閉視窗會收至系統匣，雙擊還原。要移除虛擬手把請停止轉譯，或從系統匣右鍵結束。移除本程式前先關閉登入啟動，退出後備份配置與擷取，再移除解壓目錄。ViGEmBus 為共用驅動，若其他軟體需要請保留。
 
-### 相容性範圍與回報
+### 已知限制與問題回報
 
 | 項目 | 說明 |
 | :--- | :--- |
@@ -104,8 +104,6 @@ Copyright (c) 2026 SQR11211.
 ### 參考資料
 
 [硬體說明書](https://m.ipega.hk/uploads/202112/61cc150c4da93.pdf) · [Switch 標準報告格式](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/master/bluetooth_hid_notes.md) · [著作權聲明](LICENSE) · [第三方授權](THIRD_PARTY_NOTICES.txt) · [更新紀錄](CHANGELOG.md)
-
-<sub>獨立開發工具，未獲硬體或遊戲廠商背書。</sub>
 
 ---
 
@@ -150,7 +148,7 @@ v1.2.0 は日本語・繁体字中国語・英語に対応し、純正スライ�
 - **診断と保護**　入力処理と画面更新を分離し、切断時には出力を解除して再接続の試行回数を制限します。診断画面で入力頻度やエラーを確認できます。
 - **通知領域とアンインストール**　通常、ウィンドウを閉じると通知領域で動作を続けます。削除する際は自動起動を無効にし、通知領域から終了して設定を保存した後、展開先を削除してください。他のソフトが使う共有ドライバーは残してください。
 
-### 対応範囲と報告
+### 制限事項と問題報告
 
 | 項目 | 内容 |
 | :--- | :--- |
@@ -221,7 +219,7 @@ Change the language in Settings without interrupting input. Touch slider adds in
 - **Diagnostics and safety**　Input processing runs independently of the UI. The bridge clears output on disconnect and limits reconnect attempts. Diagnostics show report rate, packet errors and connection events.
 - **System tray and removal**　Closing the window normally sends the app to the tray. To remove it, disable launch at sign-in, exit via the tray, back up your settings and remove the extracted folder. Keep the shared driver if another application needs it.
 
-### Compatibility and reporting
+### Limitations and issue reporting
 
 | Topic | Details |
 | :--- | :--- |
