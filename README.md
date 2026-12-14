@@ -75,7 +75,7 @@ v1.2.0 提供繁體中文、英文及日文介面，保留原廠滑條行為，�
 
 | 項目 | 說明 |
 | :--- | :--- |
-| **尚未驗證** | 其他硬體批次、韌體版本、同識別碼手把、多裝置並用、Windows 10 與其他 Windows 11 組建、ARM64、乾淨系統的驅動安裝、S3／休眠、跨螢幕 DPI、數小時連續運行、Steam Input 強制開關、其他遊戲及 PDLoader。介面更新率會依頁面與電腦負載而變，沒有固定 60 FPS 保證。 |
+| **尚未驗證** | 其他硬體批次、韌體版本、同識別碼手把、多裝置並用、Windows 10 與其他 Windows 11 組建、ARM64、乾淨系統的驅動安裝、S3／休眠、跨螢幕 DPI、數小時連續運行、Steam Input 強制開關、其他遊戲及 PDLoader。 |
 | **回報問題** | 請到 [Issues](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) 選擇錯誤、相容性、功能或效能表單。請先移除日誌中的私人資訊，勿上傳遊戲檔案或私人擷取紀錄。本工具不含遊戲，請使用合法取得的遊戲。 |
 
 ### 建置與驗證
@@ -152,8 +152,8 @@ v1.2.0 は日本語・繁体字中国語・英語に対応し、純正スライ�
 
 | 項目 | 内容 |
 | :--- | :--- |
-| **未検証** | 他の基板・ファームウェア、別の Windows ビルド、Windows 10、ARM64、S3／休止状態、ドライバーの新規導入、長時間運転、複数画面、他のゲームは未検証です。画面更新は常時 60 FPS を保証しません。 |
-| **問題の報告** | [不具合・互換性・機能・性能の報告](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) を歓迎します。ログから個人情報を取り除いてください。ゲームファイルや個人の入力記録は添付しないでください。ゲームは付属しません。正規に入手したゲームをご利用ください。 |
+| **未検証** | 他のハードウェアロット、ファームウェアバージョン、同一識別 ID のコントローラー、複数デバイスの同時使用、Windows 10 および他の Windows 11 ビルド、ARM64、クリーン環境でのドライバー新規導入、S3／休止状態、マルチディスプレイ間の DPI 変更、数時間の連続稼働、Steam Input の強制オン／オフ、他のゲームおよび PDLoader。 |
+| **問題の報告** | [Issues](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) から不具合・互換性・機能・性能の各フォームを選択してください。ログから個人情報を事前に取り除き、ゲームファイルや個人の入力記録はアップロードしないでください。本ツールにゲームは含まれません。正規に入手したゲームをご利用ください。 |
 
 ### ビルドと検証
 
@@ -223,8 +223,8 @@ Change the language in Settings without interrupting input. Touch slider adds in
 
 | Topic | Details |
 | :--- | :--- |
-| **Unverified** | Other boards, firmware revisions, Windows builds, Windows 10, ARM64, clean driver installation, S3 sleep, hibernation, extended sessions, multiple displays and other games remain unverified. The UI does not guarantee a steady 60 FPS. |
-| **Issue reports** | Use the [issue forms](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) for bugs, compatibility, feature requests and performance reports. Remove personal details from logs. Do not attach game files or private captures. No game is bundled. Use a legally obtained copy. |
+| **Unverified** | Other hardware batches, firmware versions, controllers sharing the same VID/PID, multi-device setups, Windows 10 and other Windows 11 builds, ARM64, clean-system driver installation, S3/hibernation, mixed-DPI multi-monitor setups, multi-hour continuous runs, forced Steam Input on/off, other games, and PDLoader. |
+| **Issue reports** | Use [Issues](https://github.com/SQR11211/DIVA-XInput-Bridge/issues/new/choose) and choose the bug, compatibility, feature, or performance form. Remove personal details from logs first, and do not upload game files or private captures. No game is bundled; use a legally obtained copy. |
 
 ### Build from source
 
