@@ -5,7 +5,7 @@
 
 void free_surface(Surface *s) {
     if (s->dc) {
-        if (s->old)
+        if (s->old && s->old != HGDI_ERROR)
             SelectObject(s->dc, s->old);
         DeleteDC(s->dc);
     }
@@ -17,7 +17,8 @@ void free_surface(Surface *s) {
     *s = (Surface){0};
 }
 bool resize_surface(Surface *s, int width, int height, double scale, bool japanese) {
-    if (width <= 0 || height <= 0)
+    if (width <= 0 || height <= 0 || width > 32768 || height > 32768 ||
+        (uint64_t)width * height > 67108864 || !(scale >= .5 && scale <= 8))
         return false;
     if (s->width == width && s->height == height && scale == s->scale && japanese == s->japanese)
         return true;
@@ -35,6 +36,8 @@ bool resize_surface(Surface *s, int width, int height, double scale, bool japane
     if (!s->dc || !s->bitmap)
         goto error;
     s->old = SelectObject(s->dc, s->bitmap);
+    if (!s->old || s->old == HGDI_ERROR)
+        goto error;
     SetBkMode(s->dc, TRANSPARENT);
     int sizes[] = {15, 15, 21, 14, 11};
     for (int i = 0; i < 5; i++) {
@@ -62,6 +65,34 @@ void box(Surface *s, int x, int y, int w, int h, Color c) {
         for (int i = l; i < r; i++)
             row[i] = c;
     }
+}
+// Integrate a 2.2 px wide stroke by distance from the closest point.
+// The extra half-pixel at each edge provides coverage on steep reversals.
+void trace_segment(Surface *s, double ax, double ay, double bx, double by, Color color) {
+    double dx = bx - ax, dy = by - ay, sq = dx * dx + dy * dy;
+    if (sq <= 0)
+        return;
+    int left = max(0, (int)floor(min(ax, bx) - 2)),
+        right = min(s->width - 1, (int)ceil(max(ax, bx) + 2));
+    int top = max(0, (int)floor(min(ay, by) - 2)),
+        bottom = min(s->height - 1, (int)ceil(max(ay, by) + 2));
+    for (int y = top; y <= bottom; y++)
+        for (int x = left; x <= right; x++) {
+            double u = ((x - ax) * dx + (y - ay) * dy) / sq;
+            u = min(1., max(0., u));
+            double a = x - ax - u * dx, b = y - ay - u * dy, dist = a * a + b * b;
+            if (dist >= 2.56)
+                continue;
+            Color *p = s->pixels + y * s->width + x;
+            if (dist <= .36) {
+                *p = color;
+                continue;
+            }
+            unsigned blend = (unsigned)(256 * (1.6 - sqrt(dist)));
+            unsigned rb = (blend * (color & 0xff00ff) + (256 - blend) * (*p & 0xff00ff)) >> 8;
+            unsigned g = (blend * (color & 0xff00) + (256 - blend) * (*p & 0xff00)) >> 8;
+            *p = (rb & 0xff00ff) | (g & 0xff00);
+        }
 }
 void line(Surface *s, int x, int y, int x2, int y2, int weight, Color c) {
     int a = x, b = y, u = x2, v = y2;

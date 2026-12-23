@@ -18,11 +18,13 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
     for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &data); i++) {
         DWORD size = 0;
         SetupDiGetDeviceInterfaceDetailW(set, &data, NULL, 0, &size, NULL);
-        if (!size)
+        if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W))
             continue;
         SP_DEVICE_INTERFACE_DETAIL_DATA_W *d = malloc(size);
-        if (!d)
+        if (!d) {
+            *multiple = true;
             break;
+        }
         d->cbSize = sizeof(*d);
         if (SetupDiGetDeviceInterfaceDetailW(set, &data, d, size, NULL, NULL)) {
             HANDLE f = CreateFileW(d->DevicePath, 0, 3, NULL, OPEN_EXISTING, 0, NULL);
@@ -83,7 +85,7 @@ static int transfer(HANDLE file, HANDLE change, HANDLE done, bool write, uint8_t
 typedef struct {
     HMODULE dll;
     void *client, *target;
-    bool connected, added;
+    bool connected, added, verified;
     void *(*alloc)(void);
     void (*free)(void *);
     int (*connect)(void *);
@@ -161,8 +163,10 @@ static bool attach(Pad *p) {
         for (int i = 0; i < 4; i++) {
             XINPUT_STATE state;
             if ((fresh & (1 << i)) && !XInputGetState(i, &state) &&
-                !memcmp(&state.Gamepad, &(XUSB_REPORT){0}, 12))
+                !memcmp(&state.Gamepad, &(XUSB_REPORT){0}, 12)) {
+                p->verified = true;
                 return true;
+            }
         }
         if (!send_pad(p, (XUSB_REPORT){.sThumbLX = 1}))
             goto fail;
@@ -187,8 +191,10 @@ static void publish(Bridge *b, Snapshot v) {
     b->view = v;
     ReleaseSRWLockExclusive(&b->lock);
 }
+static void pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *output);
 static void run_session(Bridge *b, HANDLE f, HANDLE done, bool writable, unsigned generation) {
-    HidD_SetNumInputBuffers(f, 64);
+    if (!HidD_SetNumInputBuffers(f, 64))
+        OutputDebugStringW(L"HID using default queue size\n");
     if (writable) {
         uint8_t first[64] = {128, 1}, second[64] = {1, [9] = 3, [10] = 0x30};
         if (transfer(f, b->change, done, true, first) != 64 ||
@@ -197,70 +203,35 @@ static void run_session(Bridge *b, HANDLE f, HANDLE done, bool writable, unsigne
     }
     Pad p = {0};
     attach(&p);
-    Session session = {0};
-    Slider slider = {0};
-    Snapshot v = {.lastBit = -1, .session = generation};
-    unsigned held = 0;
-    bool armed = false;
-    int64_t prev = 0, window = timestamp();
-    int valid = 0, invalid = 0;
+    pump(b, f, done, generation, &p);
+}
+// Transfer ownership of the target for the life of this session.
+static void pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *output) {
+    Pad p = *output;
+    *output = (Pad){0};
+    Stream stream = {
+        .view = {.lastBit = -1, .session = generation, .awaiting = p.added && !p.verified},
+        .window = timestamp()};
+    Snapshot *v = &stream.view;
     for (;;) {
         uint8_t data[64] = {0};
         int n = transfer(f, b->change, done, false, data);
-        if (n < 0)
+        if (n < 0 || n > 64)
             break;
         int64_t now = timestamp();
         AcquireSRWLockShared(&b->lock);
         MappingOptions o = b->config;
         ReleaseSRWLockShared(&b->lock);
-        SwitchProState state;
-        ReportKind kind = decode(&session, data, n, now, &state);
-        if (kind == Reply)
-            v.replies++;
-        else {
-            if (kind == Input) {
-                invalid = 0;
-                valid++;
-                v.frames++;
-            } else if (n) {
-                invalid++;
-                v.bad++;
-            }
-            // Complete single-key cycles at HID rate so a UI frame cannot miss a tap.
-            if (!state.Connected) {
-                armed = false;
-                held = 0;
-            } else if (state.Buttons)
-                held |= state.Buttons;
-            else {
-                if (armed && held && !(held & (held - 1))) {
-                    v.lastBit = 0;
-                    while ((held >>= 1) != 0)
-                        v.lastBit++;
-                    v.cycle++;
-                }
-                held = 0;
-                armed = true;
-            }
-            v.input = state;
-            v.output = map_report(&slider, state, &o, prev ? (now - prev) / 1000. : 8);
-            prev = kind == Input ? now : 0;
-            if (p.added && !send_pad(&p, v.output))
+        ReportKind kind = stream_step(&stream, &o, data, n, now);
+        if (kind != Reply) {
+            if (p.added && !send_pad(&p, v->output))
                 detach(&p);
-            if (!p.added)
-                v.output = (XUSB_REPORT){0};
-            v.ms = p.added && kind == Input ? (timestamp() - now) / 1000. : 0;
-            v.slider = slider.telemetry;
-            v.corrected = session.Corrected;
-            v.status = !n ? Paused : p.added ? Running : Monitor;
-            memcpy(v.raw, data, 64);
-            if (now - window >= 1000000) {
-                v.hz = valid * 1000000. / (now - window);
-                window = now;
-                valid = 0;
-            }
-            if (!n)
-                v.hz = 0;
+            if (!p.added) {
+                v->output = (XUSB_REPORT){0};
+                v->awaiting = false;
+            } else if (n)
+                v->status = Running;
+            v->ms = p.added && kind == Input ? (timestamp() - now) / 1000. : 0;
         }
         AcquireSRWLockExclusive(&b->lock);
         if (n && b->record && b->count < 15000) {
@@ -270,9 +241,9 @@ static void run_session(Bridge *b, HANDLE f, HANDLE done, bool writable, unsigne
             r->length = n;
             memcpy(r->bytes, data, n);
         }
-        b->view = v;
+        b->view = *v;
         ReleaseSRWLockExclusive(&b->lock);
-        if (invalid >= 8)
+        if (stream.invalid >= 8)
             break;
     }
     detach(&p);
@@ -298,13 +269,13 @@ DWORD WINAPI worker(void *ctx) {
         publish(b, (Snapshot){.status = Searching});
         bool multiple = false, writable = false;
         HANDLE f = find_hid(&multiple, &writable);
+        enum Status next = multiple ? Multiple : Searching;
         if (f != INVALID_HANDLE_VALUE) {
+            next = Lost;
             run_session(b, f, done, writable, ++generation);
             CloseHandle(f);
         }
-        publish(b, (Snapshot){.status = multiple                    ? Multiple
-                                        : f == INVALID_HANDLE_VALUE ? Searching
-                                                                    : Lost});
+        publish(b, (Snapshot){.status = next});
         AcquireSRWLockShared(&b->lock);
         bool retry = b->config.Reconnect;
         ReleaseSRWLockShared(&b->lock);

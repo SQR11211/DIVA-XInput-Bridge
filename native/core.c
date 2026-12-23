@@ -1,13 +1,18 @@
 // Copyright (c) 2026 SQR11211
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core.h"
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 enum { CenterX = 2048, CenterY = 2032 };
 ReportKind decode(Session *session, const uint8_t *b, int length, int64_t now,
                   SwitchProState *out) {
     SwitchProState state = {0};
+    if (!out)
+        return Invalid;
     *out = state;
+    if (!session || now < 0 || now > INT64_MAX - 150000)
+        return Invalid;
     if (!b)
         length = 0;
 
@@ -165,7 +170,8 @@ static int StepNormal(NormalHalf *h, int raw, double dtMs, const MappingOptions 
     if (abs(raw - h->LastRaw) > MaxNormalJump) {
         if (h->OutlierCount == 0) {
             h->OutlierCount = 1;
-            (*glitches)++;
+            if (*glitches < INT_MAX)
+                (*glitches)++;
             if (h->Dir != 0) {
                 h->PulseAgeMs += dtMs;
                 h->HoldRemMs -= dtMs;
@@ -324,7 +330,8 @@ static int StepArcade(ArcadeHalf *h, int raw, double dtMs, const MappingOptions 
 
     // Filter PG-SW056 NORMAL-mode 0x_F position leaks without disturbing ladder state.
     if (o->SliderGlitchFrames > 0 && IsArcadeNormalLeak(raw)) {
-        (*glitches)++;
+        if (*glitches < INT_MAX)
+            (*glitches)++;
         if (h->Dir != 0) {
             h->PulseAgeMs += dtMs;
             if (!pegged) {
@@ -674,12 +681,17 @@ XUSB_REPORT map_report(Slider *engine, SwitchProState s, const MappingOptions *o
     static const unsigned short masks[] = {0,   4096, 8192, 16384, 32768, 1,  2,  4,   8,
                                            256, 512,  0,    0,     32,    16, 64, 128, 1024};
     XUSB_REPORT r = {0};
-    if (!s.Connected) {
+    if (!engine)
+        return r;
+    if (!options || !s.Connected || (unsigned)s.LX > 4095 || (unsigned)s.LY > 4095 ||
+        (unsigned)s.RX > 4095 || (unsigned)s.RY > 4095 ||
+        !(options->Deadzone >= 0 && options->Deadzone <= .30)) {
         Reset(engine);
         return r;
     }
     for (int i = 0; i < 18; i++) {
-        if (!(s.Buttons & (1u << options->Bits[i])))
+        if ((unsigned)options->Bits[i] >= 24 || (unsigned)options->Map[i] >= 18 ||
+            !(s.Buttons & (1u << options->Bits[i])))
             continue;
         int t = options->Map[i];
         r.wButtons |= masks[t];

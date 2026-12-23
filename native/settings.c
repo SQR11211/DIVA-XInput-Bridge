@@ -70,6 +70,7 @@ static bool read_array(char *v, int *dest, bool bits) {
 
 static bool parse(char *buf, MappingOptions *o) {
     unsigned seen = 0;
+    int legacy = -1;
     if (!strncmp(buf, "\xef\xbb\xbf", 3))
         buf += 3;
     char *ctx = NULL;
@@ -80,6 +81,17 @@ static bool parse(char *buf, MappingOptions *o) {
         *v++ = 0;
         char *end;
         unsigned flag;
+        if (!strcmp(k, "PositionLayout")) {
+            if (legacy != -1)
+                return false;
+            if (!strcmp(v, "1") || !_stricmp(v, "true"))
+                legacy = 1;
+            else if (!strcmp(v, "0") || !_stricmp(v, "false"))
+                legacy = 0;
+            else
+                return false;
+            continue;
+        }
         if (!strcmp(k, "Format")) {
             flag = 1;
             if (strcmp(v, "1"))
@@ -95,7 +107,7 @@ static bool parse(char *buf, MappingOptions *o) {
         } else if (!strcmp(k, "Deadzone")) {
             flag = 8;
             o->Deadzone = strtod(v, &end);
-            if (*end || !(o->Deadzone >= 0 && o->Deadzone <= .30))
+            if (v == end || *end || !(o->Deadzone >= 0 && o->Deadzone <= .30))
                 return false;
         } else {
             size_t i = 0;
@@ -111,7 +123,7 @@ static bool parse(char *buf, MappingOptions *o) {
                 n = 0;
             else {
                 n = strtol(v, &end, 10);
-                if (*end)
+                if (v == end || *end)
                     return false;
             }
             if (n < fields[i].minval || n > fields[i].maxval)
@@ -122,9 +134,20 @@ static bool parse(char *buf, MappingOptions *o) {
             return false;
         seen |= flag;
     }
+    if (!(seen & 1) && legacy != -1) {
+        const unsigned required = 8u | ((16u | 32u | 64u | 128u) << 5);
+        if ((seen & required) != required)
+            return false;
+        if (!legacy) {
+            int old[] = {3, 4, 2, 1};
+            memcpy(o->Map, old, sizeof old);
+        }
+        return true;
+    }
     if (o->Japanese)
         o->English = 0;
-    return (seen & 8191) == 8191;
+    const unsigned required = (16u << 9) - 1; // base fields through TriggerFromZLZR
+    return (seen & required) == required;
 }
 bool load_profile(const wchar_t *file, MappingOptions *o) {
     FILE *f = _wfopen(file, L"rb");
@@ -142,8 +165,8 @@ bool load_profile(const wchar_t *file, MappingOptions *o) {
     return true;
 }
 bool save_profile(const wchar_t *file, const MappingOptions *o) {
-    wchar_t tmp[MAX_PATH];
-    if (swprintf(tmp, MAX_PATH, L"%ls.%lu.tmp", file, GetCurrentProcessId()) < 0)
+    wchar_t tmp[MAX_PATH + 32];
+    if (swprintf(tmp, MAX_PATH + 32, L"%ls.%lu.tmp", file, GetCurrentProcessId()) < 0)
         return false;
     FILE *f = _wfopen(tmp, L"wx");
     if (!f)

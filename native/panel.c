@@ -20,7 +20,7 @@ void free_panel(void) {
         layers[i].pixels = NULL;
     }
     free(data);
-    data = NULL;
+    data = end = NULL;
     cached = -1;
 }
 static bool unpack(void) {
@@ -28,7 +28,10 @@ static bool unpack(void) {
     if (!r)
         return false;
     DWORD size = SizeofResource(NULL, r);
-    const unsigned char *src = LockResource(LoadResource(NULL, r));
+    HGLOBAL resource = LoadResource(NULL, r);
+    if (!resource)
+        return false;
+    const unsigned char *src = LockResource(resource);
     if (!src || size < 5)
         return false;
     DWORD n;
@@ -53,6 +56,8 @@ static bool select_panel(int index) {
     if (!data && !unpack())
         return false;
     cached = -1;
+    if (!data || !end)
+        return false;
     unsigned char *pos = data;
     for (int k = 0; k <= index; k++)
         for (int i = 0; i < 21; i++) {
@@ -61,7 +66,8 @@ static bool select_panel(int index) {
             Sprite sp = {0};
             memcpy(&sp, pos, 16);
             pos += 16;
-            if (sp.w < 1 || sp.h < 1 || sp.w > 2048 || sp.h > 1024)
+            if (sp.w < 1 || sp.h < 1 || sp.w > 2048 || sp.h > 1024 || sp.x < -2048 ||
+                sp.y < -1024 || sp.x > 2048 || sp.y > 1024 || (i && (sp.w > 512 || sp.h > 512)))
                 return false;
             int count = sp.w * sp.h;
             if (k == index) {
@@ -81,7 +87,7 @@ static bool select_panel(int index) {
                 if (!run || run > count - j)
                     return false;
                 if (sp.pixels)
-                    for (int a = j; a < j + run; a++)
+                    for (int a = j; a < count && a < j + run; a++)
                         sp.pixels[a] = color;
                 j += run;
             }
@@ -115,7 +121,8 @@ static void blit(Surface *s, int x, int y, const Sprite *sp, double z) {
 bool panel(Surface *s, int x, int y, int w, int h, int variant, const MappingOptions *o,
            SwitchProState input) {
     int dpi = (int)nearbyint((s->scale - 1) * 4);
-    if (!select_panel(variant * 5 + min(4, max(0, dpi))))
+    if ((unsigned)variant >= 3 || w <= 0 || h <= 0 ||
+        !select_panel(variant * 5 + min(4, max(0, dpi))))
         return false;
     float z = min(w / 646.f, h / 382.f);
     int pw = (int)ceilf(646 * z), ph = (int)ceilf(382 * z);
@@ -124,7 +131,8 @@ bool panel(Surface *s, int x, int y, int w, int h, int variant, const MappingOpt
     double ratio = ph / (double)layers[0].h;
     blit(s, x, y, layers, ratio);
     for (int i = 0; i < 18; i++) {
-        bool down = (input.Buttons & (1u << o->Bits[i])) != 0, stick = i == 14 || i == 15;
+        bool down = (unsigned)o->Bits[i] < 24 && (input.Buttons & (1u << o->Bits[i])) != 0,
+             stick = i == 14 || i == 15;
         if (!down && !stick)
             continue;
         int dx = 0, dy = 0;

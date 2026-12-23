@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <windows.h>
-
 typedef uint32_t Color;
 typedef struct {
     HDC dc;
@@ -16,6 +15,7 @@ typedef struct {
     double scale;
     bool japanese;
 } Surface;
+void trace_segment(Surface *s, double ax, double ay, double bx, double by, Color color);
 bool resize_surface(Surface *s, int width, int height, double scale, bool japanese);
 void free_surface(Surface *s);
 void box(Surface *s, int x, int y, int w, int h, Color c);
