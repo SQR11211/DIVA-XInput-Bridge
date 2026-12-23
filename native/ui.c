@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SQR11211
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "raster.h"
+#include "gpu.h"
 #include "worker.h"
 #include <commdlg.h>
 #include <math.h>
@@ -75,7 +75,8 @@ typedef struct {
 } CellImage;
 typedef struct {
     bool valid;
-    int page, offset, language, hover, focus;
+    int page, offset, language, hover, focus, viewport;
+    unsigned wave;
     enum Status status;
     SwitchProState input;
     int bits[18];
@@ -83,6 +84,11 @@ typedef struct {
 } PageImage;
 static PageImage images[2], *cache = &images[0];
 static bool redraw;
+static unsigned waveRevision;
+// Nonzero only while rendering a full scrollable page into the atlas.
+static int viewport;
+static int client_height(void) { return viewport ? viewport : screen.height; }
+static RECT dirty;
 static unsigned paints;
 static int page, cachedPage = -1;
 static bool prepare(int width, int height, double zoom, bool japanese) {
@@ -104,6 +110,7 @@ static bool prepare(int width, int height, double zoom, bool japanese) {
     return resize_surface(&screen, width, height, zoom, japanese);
 }
 static void release_pages(void) {
+    gpu_close();
     free_surface(&screen);
     free_surface(&spare);
     free_panel();
@@ -159,7 +166,13 @@ static int hit(int x, int y) {
             return regions[i].id;
     return 0;
 }
-static void rect(int x, int y, int w, int h, Color c) { box(&screen, x, y, w, h, c); }
+static void rect(int x, int y, int w, int h, Color c) {
+    if (viewport) {
+        RECT area = {x, y, x + w, y + h};
+        UnionRect(&dirty, &dirty, &area);
+    }
+    box(&screen, x, y, w, h, c);
+}
 
 static int *flags[] = {&o.SliderCenterBridge, &o.InvertY, &o.SwapSticks, &o.SliderToRightStick,
                        &o.TriggerFromZLZR,    &o.Auto,    &o.Reconnect,  &o.Tray};
@@ -451,7 +464,7 @@ static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h, Color
     }
     bool hot = id && id == hover;
     if (id)
-        region(id, x, y, w, h);
+        region(id, x, y - (viewport ? scroll[page] : 0), w, h);
     if (y + h <= 0 || y >= screen.height)
         return;
     if (idx < 0 || idx >= 100) {
@@ -466,6 +479,8 @@ static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h, Color
     }
     if (c->kind == UiToggle && (id == Login ? login : *flags[id - Flag]))
         state |= 4;
+    if (!redraw && c->kind == UiScopeSlot && viewport && cache->wave == waveRevision)
+        return;
     if (!redraw && c->kind != UiScopeSlot && c->kind != UiNativeSlot) {
         if (c->kind == UiPadSlot) {
             if (!memcmp(&view.input, &cache->input, sizeof view.input) &&
@@ -483,7 +498,11 @@ static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h, Color
     paints++;
     switch (c->kind) {
     case UiPadSlot:
-        if (!panel(&screen, x, y, w, h, page == 0 ? 2 : page == 2 ? 0 : 1, &o, view.input))
+        if (!panel(&screen, x, y, w, h,
+                   page == 0   ? 2
+                   : page == 2 ? 0
+                               : 1,
+                   background, &o, view.input))
             renderFailed = true;
         break;
     case UiScopeSlot:
@@ -561,7 +580,7 @@ static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h, Color
     }
 }
 static int visible_options(void) {
-    return min(choices(popup), max(1, min(12, screen.height / d(24) - 1)));
+    return min(choices(popup), max(1, min(12, client_height() / d(24) - 1)));
 }
 static void draw_popup(void) {
     int n = visible_options(), h = d(24), x = anchor.left, w = anchor.right - x, y = anchor.bottom;
@@ -581,7 +600,8 @@ static void draw(void) {
     if (logView && page != 5 && IsWindowVisible(logView))
         ShowWindow(logView, SW_HIDE);
     const Page *p = &pages[page];
-    int height = screen.height;
+    int height = client_height();
+    SetRectEmpty(&dirty);
     int content = d(p->height);
     maxScroll = max(0, content - height);
     int sb = maxScroll ? d(14) : 0;
@@ -589,10 +609,11 @@ static void draw(void) {
         width = screen.width - start - sb - 2 * (d(26) + gap);
     scroll[page] = min(maxScroll, scroll[page]);
     count = 0;
-    redraw = !cache->valid || cache->page != page || cache->offset != scroll[page] ||
-             cache->language != lang() || popup >= 0;
+    int offset = viewport ? 0 : scroll[page];
+    redraw = !cache->valid || cache->page != page || cache->offset != offset ||
+             cache->viewport != viewport || cache->language != lang() || popup >= 0;
     if (redraw)
-        rect(0, 0, screen.width, height, BG);
+        rect(0, 0, screen.width, screen.height, BG);
     bool sidebar = redraw || cache->status != view.status || cache->hover != hover ||
                    cache->input.Connected != view.input.Connected || cache->focus != focus;
     if (sidebar) {
@@ -630,8 +651,7 @@ static void draw(void) {
     }
     for (int j = 0; j < p->count; j++) {
         const Band *b = &p->bands[j];
-        int inset = b->bg == BG ? 0 : d(14), x = left + inset, top = d(b->y) - scroll[page],
-            h = d(b->h);
+        int inset = b->bg == BG ? 0 : d(14), x = left + inset, top = d(b->y) - offset, h = d(b->h);
         int total = width - inset * 2 - gap * (b->n - 1);
         if (redraw && b->bg != BG)
             rect(left, top, width, h, b->bg);
@@ -647,14 +667,18 @@ static void draw(void) {
         int th = max(36, height * height / content),
             ty = scroll[page] * max(1, height - th) / maxScroll, m = max(2, sb / 5);
         thumb = (RECT){screen.width - sb + m, ty + 2, screen.width - m, ty + 2 + max(20, th - 4)};
-        rect(screen.width - sb, 0, sb, height, Well);
-        rect(thumb.left, thumb.top, sb - 2 * m, thumb.bottom - thumb.top,
-             dragging ? 0x667d94 : 0x4a5b6e);
+        if (!viewport || redraw)
+            rect(screen.width - sb, 0, sb, height, Well);
+        if (!viewport)
+            rect(thumb.left, thumb.top, sb - 2 * m, thumb.bottom - thumb.top,
+                 dragging ? 0x667d94 : 0x4a5b6e);
     }
     cache->valid = popup < 0 && !renderFailed;
     cache->page = page;
     cache->language = lang();
-    cache->offset = scroll[page];
+    cache->offset = offset;
+    cache->viewport = viewport;
+    cache->wave = waveRevision;
     cache->input = view.input;
     cache->status = view.status;
     cache->hover = hover;
@@ -887,10 +911,16 @@ typedef struct {
     ULONGLONG tick;
 } ScrollMotion;
 static ScrollMotion motion;
+static ULONGLONG animation_ms(void) {
+    LARGE_INTEGER now, frequency;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    return (ULONGLONG)(now.QuadPart * 1000.0 / frequency.QuadPart);
+}
 static void step_scroll(void) {
     if (!motion.moving)
         return;
-    ULONGLONG now = GetTickCount64();
+    ULONGLONG now = animation_ms();
     double dt = (now - motion.tick) * .001;
     motion.tick = now;
     dt = min(.05, max(.001, dt));
@@ -936,6 +966,7 @@ static void update(void) {
             if (used < 140)
                 used++;
             waveChanged = true;
+            waveRevision++;
         }
     }
     if (learning >= 0 && view.cycle != learnCycle) {
@@ -970,7 +1001,7 @@ static void update(void) {
             popup >= 0)
             refresh();
         else {
-            RECT live = {d(224), d(63) - scroll[page], screen.width, screen.height};
+            RECT live = {d(224), d(63) - scroll[page], screen.width, client_height()};
             if (page == 2) {
                 live.top = d(140) - scroll[page];
                 live.bottom = d(678) - scroll[page];
@@ -979,7 +1010,7 @@ static void update(void) {
                 live.top = d(116) - scroll[page];
                 live.bottom = d(383) - scroll[page];
             }
-            if (live.bottom > 0 && live.top < screen.height)
+            if (live.bottom > 0 && live.top < client_height())
                 InvalidateRect(window, &live, FALSE);
         }
     }
@@ -1010,7 +1041,29 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         HDC dc = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        if (prepare(rc.right, rc.bottom, GetDpiForWindow(hwnd) / 96., o.Japanese)) {
+        double zoom = GetDpiForWindow(hwnd) / 96.;
+        int rows = (int)nearbyint(pages[page].height * zoom);
+        // Keep the native EDIT and transient menus in window coordinates.
+        bool switched = cachedPage != page;
+        // With no scrolling a small live BitBlt costs less than a full Present.
+        bool accelerated = rows > rc.bottom && page != 5 && popup < 0 &&
+                           gpu_prepare(hwnd, rc.right, rc.bottom, rows);
+        if (accelerated && prepare(rc.right, rows, zoom, o.Japanese)) {
+            viewport = rc.bottom;
+            draw();
+            // A restored CPU page can be clean while the GPU still holds another page.
+            if (switched)
+                dirty = (RECT){0, 0, screen.width, rows};
+            int right = screen.width - (maxScroll ? d(14) : 0);
+            if (gpu_present(&screen, dirty, d(198), right, scroll[page], maxScroll ? &thumb : NULL,
+                            dragging ? 0x667d94 : 0x4a5b6e)) {
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+            refresh();
+        }
+        viewport = 0;
+        if (prepare(rc.right, rc.bottom, zoom, o.Japanese)) {
             draw();
             RECT r = ps.rcPaint;
             BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, screen.dc, r.left, r.top,
@@ -1036,11 +1089,13 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             popTop = max(0, min(choices(popup) - visible_options(), popTop));
             focus = Target + max(popTop, min(focus - Target, popTop + visible_options() - 1));
         } else {
+            if (!maxScroll)
+                return 0;
             if (!motion.moving) {
                 motion.current = motion.target = scroll[page];
-                motion.tick = GetTickCount64() - 8;
+                motion.tick = animation_ms() - 8;
             }
-            double pixels = max(72., screen.height * .14);
+            double pixels = max(72., client_height() * .14);
             motion.target = min((double)maxScroll, max(0., motion.target - delta * pixels / 120.));
             motion.moving = true;
             hover = 0;
@@ -1056,10 +1111,13 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         if (dragging) {
             int dy = GET_Y_LPARAM(lp) - dragY;
-            int pos =
-                dragStart + dy * maxScroll / max(1, screen.height - (thumb.bottom - thumb.top + 4));
-            scroll[page] = min(maxScroll, max(0, pos));
-            refresh();
+            int pos = dragStart +
+                      dy * maxScroll / max(1, client_height() - (thumb.bottom - thumb.top + 4));
+            pos = min(maxScroll, max(0, pos));
+            if (scroll[page] != pos) {
+                scroll[page] = pos;
+                refresh();
+            }
             return 0;
         }
         TRACKMOUSEEVENT track = {sizeof track, TME_LEAVE, hwnd, 0};
@@ -1090,9 +1148,9 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             dragY = GET_Y_LPARAM(lp);
             dragStart = scroll[page];
             if (dragY < thumb.top)
-                scroll[page] = max(0, dragStart - screen.height);
+                scroll[page] = max(0, dragStart - client_height());
             else if (dragY >= thumb.bottom)
-                scroll[page] = min(maxScroll, dragStart + screen.height);
+                scroll[page] = min(maxScroll, dragStart + client_height());
             else {
                 dragging = true;
                 SetCapture(hwnd);
@@ -1139,7 +1197,7 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == VK_PRIOR || wp == VK_NEXT || wp == VK_HOME || wp == VK_END) {
             int pos = wp == VK_HOME  ? 0
                       : wp == VK_END ? maxScroll
-                                     : scroll[page] + (wp == VK_PRIOR ? -1 : 1) * screen.height;
+                                     : scroll[page] + (wp == VK_PRIOR ? -1 : 1) * client_height();
             scroll[page] = max(0, min(maxScroll, pos));
             popup = -1;
             refresh();
@@ -1158,8 +1216,8 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (popup < 0 && focus > 7) {
                 if (next.rect.top < 0)
                     scroll[page] += next.rect.top;
-                else if (next.rect.bottom > screen.height)
-                    scroll[page] += next.rect.bottom - screen.height;
+                else if (next.rect.bottom > client_height())
+                    scroll[page] += next.rect.bottom - client_height();
             }
         } else if (wp == VK_RETURN || wp == VK_SPACE ||
                    (wp == VK_F4 && (focus == Language || (focus >= Engine && focus <= Deadzone) ||
@@ -1219,6 +1277,7 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             action(Quit);
         return 0;
     case WM_DESTROY:
+        gpu_close();
         PostQuitMessage(0);
         return 0;
     }
@@ -1384,7 +1443,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
     trayOk = Shell_NotifyIconW(NIM_ADD, &tray);
     if (!trayOk || wcscmp(args, L"--min"))
         ShowWindow(window, SW_SHOW);
-    if (!SetTimer(window, 1, 16, NULL))
+    if (!SetTimer(window, 1, 15, NULL))
         goto cleanup;
     MSG msg;
     int rc;

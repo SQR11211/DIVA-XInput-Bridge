@@ -22,6 +22,6 @@ void box(Surface *s, int x, int y, int w, int h, Color c);
 
 void line(Surface *s, int x, int y, int x2, int y2, int weight, Color c);
 #include "core.h"
-bool panel(Surface *, int, int, int, int, int, const MappingOptions *, SwitchProState);
+bool panel(Surface *, int, int, int, int, int, Color, const MappingOptions *, SwitchProState);
 void free_panel(void);
 void label(Surface *, int, int, int, int, const wchar_t *, int, UINT, Color);

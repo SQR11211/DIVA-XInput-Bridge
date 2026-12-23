@@ -16,7 +16,8 @@ python scripts/restore-client.py
 
 - 建置腳本執行 CTest。產物位於 `out/cpu`。一般使用時請退出舊版並直接開啟 `XInputBridge.exe`。兩版共用單例鎖。
 - `--no-hid` 可檢視介面，停用實體裝置及虛擬輸出。實際輸出需要 ViGEmBus 和同目錄的 x64 ViGEmClient.dll。舊版 Format=1 設定可從「按鍵配置」匯入。
-- 介面沿用 v1.2.0 的三語版面，C 自行處理控制項、捲動、像素合成與波形。Win32 提供視窗、字型、勾選圖示、原生日誌欄及畫面傳送。執行時不需要 .NET、Direct2D 或 DirectWrite。
+- 介面沿用 v1.2.0 的三語版面，以 C 自製控制項和波形。Win32 提供視窗、字型、勾選圖示及原生日誌欄。執行時不需要 .NET、Direct2D 或 DirectWrite。
+- 需要捲動時，Direct3D 11 硬體裝置保留整頁貼圖，分別合成固定側欄、可視內容和捲軸。文字與控制項由 CPU 繪製，內容有變化才上傳更新區域。無須捲動、開啟下拉選單或顯示診斷頁時採用 GDI。單一頁面貼圖上限為 64 MiB，超出限制、無硬體加速或裝置失效時自動改用軟體繪製。
 - 初步比對使用 81,196 幀有效實錄與預設配置，三種模式的 12 位元組手把輸出均與舊版相符。原始擷取未隨附。ViGEmBus 已通過三次建立、XInput 回中讀取與移除測試。實體手把、熱拔插、睡眠恢復及長時間遊戲仍待驗收。
 - 版面以 v1.2.0 為準。波形和文字邊緣可能有像素差異。診斷紀錄隨時間改變，「關於」頁標明 C17 執行環境。
 
@@ -24,7 +25,7 @@ python scripts/restore-client.py
 
 ## 原生版測試
 
-`./scripts/check-native.ps1` 在 x64 MSVC Developer PowerShell 執行靜態分析、AddressSanitizer 建置與五組 CTest。預設測試使用本機管線模擬非同步輸入，並在螢幕外建立測試視窗。測試不開啟實體手把，不建立虛擬手把。資源測試檢查重複操作後的 GDI 物件與程序控制代碼，仍需長時間實機測試。
+`./scripts/check-native.ps1` 在 x64 MSVC Developer PowerShell 執行靜態分析、AddressSanitizer 建置與五組 CTest。預設測試使用本機管線模擬非同步輸入，並在螢幕外建立測試視窗。有硬體加速且頁面可捲動時，`out/cpu/window_tests.exe` 會讀回按鍵配置與滑桿頁的 GPU 畫面，和 C 軟體繪製結果逐像素比對。測試不開啟實體手把，不建立虛擬手把。資源測試檢查重複操作後的 GDI 物件與程序控制代碼，仍需長時間實機測試。
 
 下列兩項為獨立的實機檢查。先退出橋接器，使用已驗證的 DLL，並關閉會接收虛擬手把輸入的遊戲。
 

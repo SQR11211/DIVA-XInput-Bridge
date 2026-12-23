@@ -13,12 +13,16 @@ typedef struct {
 } Sprite;
 static Sprite layers[21];
 static int cached = -1;
+static Sprite shell;
+static Color shellBackground;
 static unsigned char *data, *end;
 void free_panel(void) {
     for (int i = 0; i < 21; i++) {
         free(layers[i].pixels);
         layers[i].pixels = NULL;
     }
+    free(shell.pixels);
+    shell = (Sprite){0};
     free(data);
     data = end = NULL;
     cached = -1;
@@ -55,6 +59,8 @@ static bool select_panel(int index) {
         return true;
     if (!data && !unpack())
         return false;
+    free(shell.pixels);
+    shell = (Sprite){0};
     cached = -1;
     if (!data || !end)
         return false;
@@ -118,8 +124,40 @@ static void blit(Surface *s, int x, int y, const Sprite *sp, double z) {
             dst[x + i] = over(row[i * sp->w / w], dst[x + i]);
     }
 }
-bool panel(Surface *s, int x, int y, int w, int h, int variant, const MappingOptions *o,
-           SwitchProState input) {
+// Cache the scaled shell over the cell's solid background. Only the small
+// button and stick layers need alpha blending on each controller sample.
+static void draw_shell(Surface *s, int x, int y, double z, Color background) {
+    const Sprite *sp = layers;
+    int w = (int)nearbyint(sp->w * z), h = (int)nearbyint(sp->h * z);
+    if (w <= 0 || h <= 0 || (int64_t)w * h > 4194304) {
+        blit(s, x, y, sp, z);
+        return;
+    }
+    if (!shell.pixels || shell.w != w || shell.h != h || shellBackground != background) {
+        free(shell.pixels);
+        shell = (Sprite){.w = w, .h = h, .pixels = malloc((size_t)w * h * sizeof(Color))};
+        if (!shell.pixels) {
+            blit(s, x, y, sp, z);
+            return;
+        }
+        shellBackground = background;
+        for (int j = 0; j < h; j++) {
+            const Color *row = sp->pixels + (j * sp->h / h) * sp->w;
+            for (int i = 0; i < w; i++)
+                shell.pixels[j * w + i] = over(row[i * sp->w / w], background);
+        }
+    }
+    x += (int)nearbyint(sp->x * z);
+    y += (int)nearbyint(sp->y * z);
+    int start = max(0, -x), stop = min(w, s->width - x);
+    if (start >= stop)
+        return;
+    for (int j = max(0, -y); j < h && j + y < s->height; j++)
+        memcpy(s->pixels + (j + y) * s->width + (x + start), shell.pixels + j * w + start,
+               (size_t)(stop - start) * sizeof(Color));
+}
+bool panel(Surface *s, int x, int y, int w, int h, int variant, Color background,
+           const MappingOptions *o, SwitchProState input) {
     int dpi = (int)nearbyint((s->scale - 1) * 4);
     if ((unsigned)variant >= 3 || w <= 0 || h <= 0 ||
         !select_panel(variant * 5 + min(4, max(0, dpi))))
@@ -129,7 +167,7 @@ bool panel(Surface *s, int x, int y, int w, int h, int variant, const MappingOpt
     x += (w - pw) / 2;
     y += (h - ph) / 2;
     double ratio = ph / (double)layers[0].h;
-    blit(s, x, y, layers, ratio);
+    draw_shell(s, x, y, ratio, background);
     for (int i = 0; i < 18; i++) {
         bool down = (unsigned)o->Bits[i] < 24 && (input.Buttons & (1u << o->Bits[i])) != 0,
              stick = i == 14 || i == 15;
