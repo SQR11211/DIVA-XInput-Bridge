@@ -1,3 +1,29 @@
+# DIVA XInput Bridge · C17 開發版
+
+這個分支從 v1.2.0 移植到 Windows x64 原生 C17。新版的程式碼在 [native](native/)，以 CMake 建置。下方舊版下載、WinForms 截圖和打包指令仍指向 C# 版本。
+
+![C17 離線總覽，1020 × 706](docs/screenshots/native-overview.png)
+
+## 建置與驗證
+
+在 Visual Studio x64 Developer PowerShell 中執行下列指令。需要 MSVC、Windows SDK、CMake 3.21 以上與 Ninja。第一行只用於下載及驗證輸出端 DLL，離線建置與測試可略過。
+
+~~~powershell
+python scripts/restore-client.py
+./scripts/build-native.ps1
+./out/cpu/XInputBridge.exe --no-hid
+~~~
+
+- 建置腳本執行 CTest。產物位於 `out/cpu`。一般使用時請退出舊版並直接開啟 `XInputBridge.exe`。兩版共用單例鎖。
+- `--no-hid` 可檢視介面，停用實體裝置及虛擬輸出。實際輸出需要 ViGEmBus 和同目錄的 x64 ViGEmClient.dll。舊版 Format=1 設定可從「按鍵配置」匯入。
+- 介面沿用 v1.2.0 的三語版面，C 自行處理控制項、捲動、像素合成與波形。Win32 提供視窗、字型、勾選圖示、原生日誌欄及畫面傳送。執行時不需要 .NET、Direct2D 或 DirectWrite。
+- 初步比對使用 81,196 幀有效實錄與預設配置，三種模式的 12 位元組手把輸出均與舊版相符。原始擷取未隨附。尚待驗收實體手把、ViGEmBus、熱拔插、睡眠恢復及長時間遊戲。
+- 版面以 v1.2.0 為準。波形和文字邊緣可能有像素差異。診斷紀錄隨時間改變，「關於」頁標明 C17 執行環境。
+
+---
+
+## 以下為原版 v1.2.0 說明
+
 <div align="center">
 
 # DIVA XInput Bridge

@@ -1,0 +1,1133 @@
+// Copyright (c) 2026 SQR11211
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "raster.h"
+#include "worker.h"
+#include <commdlg.h>
+#include <math.h>
+#include <shellapi.h>
+#include <stdio.h>
+#include <windowsx.h>
+
+enum {
+    BG = 0x171d25,
+    Side = 0x202731,
+    Row = 0x252f3c,
+    Well = 0x1c242e,
+    Ink = 0xe5eaf0,
+    Muted = 0xa7b5c5,
+    Blue = 0x66c0f4,
+    Active = 0x364c62,
+    Green = 0x8bc53f,
+    Gold = 0xffbc78,
+    Hot = 0x456481
+};
+enum {
+    Toggle = 10,
+    Reconnect,
+    Language,
+    Import,
+    Export,
+    Login,
+    ResetKeys,
+    Swap,
+    Record,
+    ExportLog,
+    Defaults,
+    Quit,
+    Driver,
+    Engine = 60,
+    Trigger,
+    Hold,
+    Reverse,
+    Glitches,
+    Pulse,
+    Strength,
+    Manual,
+    Deadzone,
+    MapBase = 100,
+    LearnBase = 200,
+    Flag = 400,
+    Target = 500
+};
+#define T(zh, en, ja) (o.Japanese ? L##ja : o.English ? L##en : L##zh)
+#define APP L"DIVA XInput Bridge"
+#define RUNKEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+#define TRAY_MSG (WM_APP + 1)
+
+static Bridge bridge;
+static HANDLE thread;
+static HWND window;
+static NOTIFYICONDATAW tray;
+#include <uxtheme.h>
+#include <vsstyle.h>
+static bool pending, offline;
+static HTHEME checks;
+static HWND logView;
+static int logRevision = -1;
+static HBRUSH logBrush;
+static bool trayOk, login, enabled, recording;
+static wchar_t profile[MAX_PATH], startup[MAX_PATH + 16];
+static Surface screen;
+static MappingOptions o;
+static Snapshot view;
+static int page, hover, focus, pressed, learning = -1, popup = -1, samples;
+static unsigned learnSession;
+static int learnCycle;
+static const wchar_t *targets[] = {L"Off", L"A",    L"B",     L"X",  L"Y",  L"↑",
+                                   L"↓",   L"←",    L"→",     L"LB", L"RB", L"LT",
+                                   L"RT",  L"Back", L"Start", L"LS", L"RS", L"Guide"};
+static const wchar_t *keys[] = {L"X  △", L"Y  □", L"B  ×", L"A  ○", L"↑",    L"↓",
+                                L"←",    L"→",    L"L",    L"R",    L"ZL",   L"ZR",
+                                L"−",    L"+",    L"L3",   L"R3",   L"Home", L"Capture"};
+static const wchar_t *modes[] = {L"Stock", L"Enhanced (NORMAL)", L"Enhanced (ARCADE)"};
+static const wchar_t *marks[] = {L"—", L"NORMAL", L"ARCADE"};
+static int history[140][4], cursor, used;
+static wchar_t logRows[250][128];
+static int logCount;
+static void note(const wchar_t *msg) {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    swprintf(logRows[logCount++ % 250], 128, L"%02d-%02d %02d:%02d:%02d.%03d  %.100ls", t.wMonth,
+             t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, msg);
+}
+static const wchar_t *status(void) {
+    const wchar_t *items[] = {T("已停止", "Stopped", "停止中"),
+                              T("搜尋 USB 裝置", "Searching for USB", "USB 検索中"),
+                              T("請只連接一台手把", "Multiple devices", "複数のデバイス"),
+                              T("已連接", "Connected", "接続済み"),
+                              T("已連接", "Connected", "接続済み"),
+                              T("連線中斷", "Disconnected", "切断"),
+                              T("訊號暫停", "Stream paused", "一時停止")};
+    return items[view.status];
+}
+
+typedef struct {
+    RECT rect;
+    int id;
+} Region;
+static Region regions[100];
+static int count;
+static int hit(int x, int y) {
+    if (!screen.scale)
+        return 0;
+    POINT p = {x, y};
+    for (int i = count - 1; i >= 0; i--)
+        if (PtInRect(&regions[i].rect, p))
+            return regions[i].id;
+    return 0;
+}
+static void rect(int x, int y, int w, int h, Color c) { box(&screen, x, y, w, h, c); }
+
+static int *flags[] = {&o.SliderCenterBridge, &o.InvertY, &o.SwapSticks, &o.SliderToRightStick,
+                       &o.TriggerFromZLZR,    &o.Auto,    &o.Reconnect,  &o.Tray};
+typedef enum { UiLabel, UiButton, UiDropdown, UiToggle, UiPadSlot, UiScopeSlot, UiNativeSlot } Kind;
+typedef struct {
+    Kind kind;
+    int font;
+    Color fg, bg;
+    int id;
+    const wchar_t *text[3];
+} Cell;
+typedef struct {
+    int y, h;
+    Color bg;
+    int first, n, weights[6];
+} Band;
+typedef struct {
+    int height, count;
+    const Band *bands;
+    const Cell *cells;
+} Page;
+#include "layout.inc"
+static int lang(void) { return o.Japanese ? 2 : o.English ? 1 : 0; }
+static int d(int n) { return (int)nearbyint(n * screen.scale); }
+static int scroll[7], maxScroll, popTop, dragY, dragStart;
+static bool dragging, renderFailed;
+static RECT thumb, anchor;
+
+static int *values[] = {
+    &o.SliderMode,         &o.SliderTriggerPct, &o.SliderHoldMs,    &o.SliderReversalPct,
+    &o.SliderGlitchFrames, &o.SliderMinPulseMs, &o.SliderOutputPct, &o.Mode};
+static int low[] = {0, 5, 20, 6, 0, 0, 50, 0, 0}, step[] = {1, 1, 10, 1, 1, 8, 5, 1, 1},
+           length[] = {3, 31, 19, 45, 6, 9, 11, 3, 31};
+static int choices(int id) { return id >= MapBase ? 18 : id == Language ? 3 : length[id - Engine]; }
+static int choice(int id) {
+    if (id >= MapBase)
+        return o.Map[id - MapBase];
+    if (id == Language)
+        return lang();
+    int i = id - Engine;
+    if (id == Deadzone)
+        return (int)nearbyint(o.Deadzone * 100);
+    return (*values[i] - low[i] + (step[i] - 1) / 2) / step[i];
+}
+static const wchar_t *option(int id, int idx) {
+    static wchar_t b[48];
+    if (id >= MapBase)
+        return idx ? targets[idx] : T("停用", "Off", "無効");
+    if (id == Language) {
+        const wchar_t *names[] = {L"繁體中文", L"English", L"日本語"};
+        return names[idx];
+    }
+    if (id == Manual)
+        return marks[idx];
+    if (id == Engine)
+        return idx == 0   ? cellsSlider[15].text[lang()]
+               : idx == 1 ? L"Enhanced NORMAL"
+                          : L"Enhanced ARCADE";
+    int n = low[id - Engine] + step[id - Engine] * idx;
+    if (id == Glitches && !n)
+        return T("0（關閉）", "0 (Off)", "0（オフ）");
+    if (id == Pulse && !n)
+        return T("0 ms（關閉）", "0 ms (Off)", "0 ms（オフ）");
+    swprintf(b, 48,
+             id == Glitches              ? L"%d (%d ms)"
+             : id == Hold || id == Pulse ? L"%d ms"
+                                         : L"%d%%",
+             n, n * 8);
+    return b;
+}
+static void region(int id, int x, int y, int w, int h) {
+    if (count < 100)
+        regions[count++] = (Region){{x, y, x + w, y + h}, id};
+}
+static void scope(int x, int y, int w, int h) {
+    int half = (h - 12) / 2, plot = w - 44;
+    rect(x + 36, y + 6 + half, plot + 1, 1, 0x54667a);
+    for (int i = 0; i < 2; i++) {
+        int mid = y + 6 + half / 2 + half * i;
+        rect(x + 36, mid, plot + 1, 1, 0x364454);
+        label(&screen, x + 5, mid - 6, 30, 13, i ? L"RX" : L"LX", 4, 0, Muted);
+        for (int k = 0; k < 2; k++)
+            for (int j = 1; j < used; j++) {
+                int a = (cursor + 140 - used + j - 1) % 140, b = (a + 1) % 140;
+                int y1 = mid - (int)nearbyint(history[a][i + 2 * k] * half * .42 / 32768);
+                int y2 = mid - (int)nearbyint(history[b][i + 2 * k] * half * .42 / 32768);
+                line(&screen, x + 36 + (140 - used + j - 1) * (plot - 1) / 139, y1,
+                     x + 36 + (140 - used + j) * (plot - 1) / 139, y2, 2,
+                     k ? (i ? Green : Blue) : 0x8c9eb2);
+            }
+    }
+    if (used >= 2 && !view.input.Connected)
+        label(&screen, x + 42, y + 6, 40, 14, L"—", 4, 0, Muted);
+}
+static void summary(int index, wchar_t *buf) {
+    static const unsigned masks[] = {0,   4096, 8192, 16384, 32768, 1,  2,  4,   8,
+                                     256, 512,  0,    0,     32,    16, 64, 128, 1024};
+    for (int i = 0; i < (index == 9 ? 24 : 18); i++) {
+        wchar_t bit[16];
+        const wchar_t *name;
+        if (index == 11) {
+            if (!(i == 11   ? view.output.bLeftTrigger
+                  : i == 12 ? view.output.bRightTrigger
+                            : view.output.wButtons & masks[i]))
+                continue;
+            name = targets[i];
+        } else if (index == 9) {
+            if (!(view.input.Buttons & (1u << i)))
+                continue;
+            swprintf(bit, 16, L"B%d.%d", 3 + i / 8, i % 8);
+            name = bit;
+        } else {
+            if (!(view.input.Buttons & (1u << o.Bits[i])))
+                continue;
+            name = cellsTest[15 + i].text[lang()];
+        }
+        if (*buf)
+            wcscat(buf, L"   ");
+        wcscat(buf, name);
+    }
+    if (!*buf)
+        wcscpy(buf, T("全部放開", "Released", "すべてオフ"));
+}
+static const wchar_t *dynamic_text(int i, const Cell *c, Color *fg, wchar_t *buf) {
+    const wchar_t *v = c->text[lang()];
+    int id = c->id;
+    SwitchProState a = view.input;
+    XUSB_REPORT r = view.output;
+    bool output = view.status == Running;
+    if (c->kind == UiDropdown || (id >= MapBase && id < LearnBase))
+        return option(id, choice(id));
+    if (page == 0) {
+        if (i == 2 && enabled)
+            return T("停止轉譯", "Stop", "変換を停止");
+        if (i == 6 && a.Connected) {
+            *fg = Green;
+            return L"057E:2009   /   Switch HID";
+        }
+        if (i == 8)
+            return output                                ? L"Xbox 360   /   XInput"
+                   : (offline || view.status == Monitor) ? v
+                                                         : T("未掛載", "Not attached", "未接続");
+        if (i == 10 && output)
+            return T("ViGEmBus   /   已連線", "ViGEmBus   /   Connected",
+                     "ViGEmBus   /   接続済み");
+        if (i == 12)
+            swprintf(buf, 512, L"%ls   /   %ls",
+                     o.Japanese && o.SliderMode ? option(Engine, o.SliderMode)
+                                                : modes[o.SliderMode],
+                     marks[o.Mode]);
+        if (i == 14 && view.hz)
+            swprintf(buf, 512, L"%.1f Hz", view.hz);
+        if (i == 15 && (view.status == Monitor || view.status == Multiple)) {
+            *fg = Gold;
+            return view.status == Multiple
+                       ? T("請只連接一台控制器", "Connect only one controller",
+                           "1台だけ接続してください")
+                       : T("僅監視輸入，請檢查 ViGEmClient.dll 與 ViGEmBus。",
+                           "Monitor only. Check ViGEmClient.dll and ViGEmBus.",
+                           "入力のみ。ViGEmClient.dll と ViGEmBus を確認してください。");
+        }
+    }
+    if (page == 1) {
+        if (i == 1) {
+            MappingOptions standard = defaults();
+            if (memcmp(standard.Map, o.Map, sizeof o.Map) ||
+                memcmp(standard.Bits, o.Bits, sizeof o.Bits)) {
+                const wchar_t *suffix = wcsstr(v, L"   /");
+                if (suffix)
+                    swprintf(buf, 512, L"%ls%ls", T("自訂", "Custom", "カスタム"), suffix);
+            }
+        }
+        if (i == 6 && learning >= 0)
+            swprintf(
+                buf, 512, L"%ls%ls",
+                T("請按下並放開  ", "Press and release  ", "次のボタンを押して離してください　 "),
+                cellsMapping[11 + 4 * learning].text[lang()]);
+        else if (i == 6 && a.Connected)
+            return T("選擇要辨識的按鍵", "Select a key to learn", "検出するボタンを選んでください");
+        if (i >= 11) {
+            int key = (i - 11) / 4, bit = o.Bits[key];
+            if ((i - 11) % 4 == 1)
+                swprintf(buf, 512, L"B%d.%d", 3 + bit / 8, bit % 8);
+            if ((i - 11) % 4 == 0 && (a.Buttons & (1u << bit)))
+                *fg = Green;
+            if (id == LearnBase + key && key == learning)
+                return T("取消", "Cancel", "キャンセル");
+        }
+    }
+    if (page == 2 || page == 3) {
+        if (i == (page == 2 ? 6 : 3) && a.Connected)
+            swprintf(buf, 512, L"%4d %4d   /  %4d %4d", a.LX, a.LY, a.RX, a.RY);
+        if (i == (page == 2 ? 8 : 5) && output)
+            swprintf(buf, 512, L"%6d %6d / %6d %6d", r.sThumbLX, r.sThumbLY, r.sThumbRX,
+                     r.sThumbRY);
+    }
+    if (page == 2) {
+        if (i == 1 && o.SliderMode)
+            return o.SliderMode == 1
+                       ? T("Enhanced NORMAL  ·  實體開關請切至 "
+                           "NORMAL，由軟體將絕對位置即時轉為街機滑動。",
+                           "Enhanced NORMAL  ·  Set physical switch to NORMAL. Converts absolute "
+                           "position to arcade slides.",
+                           "Enhanced NORMAL  ·  本体を NORMAL "
+                           "に切り替えてください。タッチ位置の変化からスライド方向を判定します。")
+                       : T("Enhanced ARCADE  ·  實體開關請切至 "
+                           "ARCADE，濾除初觸與滑中雜訊並強化首階反應。",
+                           "Enhanced ARCADE  ·  Set physical switch to ARCADE. Filters "
+                           "touch-down/mid-slide glitches and boosts response.",
+                           "Enhanced ARCADE  ·  本体を ARCADE "
+                           "に切り替えてください。タッチ時やスライド中のノイズを抑え、初動の反応を"
+                           "改善します。");
+        if (i == 10 && a.Connected) {
+            const wchar_t *states[] = {T("待機", "Idle", "待機"), T("觸碰", "Touch", "タッチ"),
+                                       T("← 左滑", "← Left", "← 左"),
+                                       T("右滑 →", "Right →", "右 →"),
+                                       T("搖桿直通", "Stick", "スティック")};
+            swprintf(buf, 512, L"%ls (Δ%5d) / %ls (Δ%5d)", states[view.slider.LeftState],
+                     view.slider.LeftDelta, states[view.slider.RightState], view.slider.RightDelta);
+        }
+        if (i == 12 && a.Connected)
+            swprintf(buf, 512, L"%d   /   %ls", view.slider.GlitchesFiltered,
+                     view.slider.CenterBridged ? T("已銜接", "Active", "連携中") : L"—");
+    }
+    if (page == 3) {
+        if (i >= 15 && (a.Buttons & (1u << o.Bits[i - 15])))
+            *fg = Green;
+        if (((i == 7 || i == 9) && a.Connected) || (i == 11 && output))
+            summary(i, buf);
+        if (i == 13 && view.cycle > 0)
+            swprintf(buf, 512, L"B%d.%d   ·   #%d", 3 + view.lastBit / 8, view.lastBit % 8,
+                     view.cycle);
+    }
+    if (page == 5) {
+        if (i == 2 && view.frames)
+            swprintf(buf, 512, L"0x%02X   /   64   /   %.1f Hz", view.raw[0], view.hz);
+        if (i == 4)
+            swprintf(buf, 512, L"%lu   /   %lu   /   %d   /   %d", view.frames, view.replies,
+                     view.bad, view.corrected);
+        if (i == 6 && output)
+            swprintf(buf, 512, L"%.4f ms", view.ms);
+        if (i == 8 && view.frames)
+            for (int k = 0; k < 64; k++)
+                swprintf(buf + 3 * k, 4, L"%02X%lc", view.raw[k], k % 16 == 15 ? L'\n' : L' ');
+        if (i == 9 && (recording || pending))
+            swprintf(buf, 512, L"%ls   %d", T("停止並儲存", "Stop and save", "停止して保存"),
+                     samples);
+    }
+    return *buf ? buf : v;
+}
+static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h) {
+    int id = c->id;
+    Color fg = c->fg;
+    wchar_t buf[512] = {0};
+    const wchar_t *v = dynamic_text(idx, c, &fg, buf);
+    bool disabled = (offline && (id == Toggle || id == Reconnect)) ||
+                    (id >= LearnBase && id < LearnBase + 18 && !view.input.Connected) ||
+                    (id == Record && !view.input.Connected && !recording && !pending);
+    if (disabled) {
+        fg = Muted;
+        id = 0;
+    }
+    bool hot = id && id == hover;
+    if (id)
+        region(id, x, y, w, h);
+    if (y + h <= 0 || y >= screen.height)
+        return;
+    switch (c->kind) {
+    case UiPadSlot:
+        if (!panel(&screen, x, y, w, h, page == 0 ? 2 : page == 2 ? 0 : 1, &o, view.input))
+            renderFailed = true;
+        break;
+    case UiScopeSlot:
+        scope(x, y, w, h);
+        break;
+    case UiNativeSlot:
+        if (logView) {
+            SetWindowPos(logView, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SendMessageW(logView, WM_SETFONT, (WPARAM)screen.font[3], FALSE);
+            if (logRevision != logCount) {
+                wchar_t logs[250 * 132] = {0};
+                for (int j = max(0, logCount - 250); j < logCount; j++) {
+                    wcscat(logs, logRows[j % 250]);
+                    wcscat(logs, L"\r\n");
+                }
+                SetWindowTextW(logView, logs);
+                SendMessageW(logView, EM_SETSEL, (WPARAM)wcslen(logs), (LPARAM)wcslen(logs));
+                SendMessageW(logView, EM_SCROLLCARET, 0, 0);
+                logRevision = logCount;
+            }
+        }
+        break;
+    case UiLabel:
+        label(&screen, x, y, w, h, v, c->font, DT_WORDBREAK, fg);
+        break;
+    case UiButton:
+        rect(x, y, w, h, hot ? Hot : c->bg);
+        if (id >= MapBase && id < LearnBase) {
+            label(&screen, x + d(7), y, w - d(23), h, v, c->font, 0, fg);
+            label(&screen, x, y, w, h, L"▾", 0, DT_RIGHT | DT_WORDBREAK, Blue);
+        } else
+            label(&screen, x, y, w, h, v, c->font, DT_CENTER, fg);
+        break;
+    case UiToggle: {
+        bool on = id == Login ? login : *flags[id - Flag];
+        if (!checks)
+            checks = OpenThemeData(window, L"BUTTON");
+        SIZE glyph = {d(13), d(13)};
+        int state = (on ? CBS_CHECKEDNORMAL : CBS_UNCHECKEDNORMAL) + (hot ? 1 : 0);
+        if (checks)
+            GetThemePartSize(checks, screen.dc, BP_CHECKBOX, state, NULL, TS_TRUE, &glyph);
+        int size = glyph.cx, left = x + d(2), top = y + (h - glyph.cy) / 2;
+        RECT glyphBox = {left, top, left + size, top + glyph.cy};
+        if (!checks ||
+            FAILED(DrawThemeBackground(checks, screen.dc, BP_CHECKBOX, state, &glyphBox, NULL)))
+            DrawFrameControl(screen.dc, &glyphBox, DFC_BUTTON,
+                             DFCS_BUTTONCHECK | (on ? DFCS_CHECKED : 0));
+        GdiFlush();
+        int offset = d(2) + size + max(6, size / 2);
+        label(&screen, x + offset, y, w - offset, h, v, 0, 0, fg);
+        break;
+    }
+    case UiDropdown: {
+        int bw = max(18, min(h, w / 4));
+        rect(x, y, w, h, 0x526478);
+        rect(x + 1, y + 1, w - 2, h - 2, hot ? 0x283442 : Well);
+        rect(x + w - bw, y + 1, bw - 1, h - 2, Ink);
+        label(&screen, x + 6, y, w - bw - 8, h, v, 0, 0, fg);
+        int cx = x + w - bw + (bw - 1) / 2, cy = y + h / 2, a = max(3, bw / 6);
+        line(&screen, cx - a, cy - a / 2, cx, cy + a / 2, 1, Well);
+        line(&screen, cx, cy + a / 2, cx + a, cy - a / 2, 1, Well);
+        break;
+    }
+    }
+    if (id && id == focus)
+        rect(x, y + h - 1, w, 1, Blue);
+}
+static int visible_options(void) {
+    return min(choices(popup), max(1, min(12, screen.height / d(24) - 1)));
+}
+static void draw_popup(void) {
+    int n = visible_options(), h = d(24), x = anchor.left, w = anchor.right - x, y = anchor.bottom;
+    if (y + n * h > screen.height)
+        y = max(0, anchor.top - n * h);
+    count = 0;
+    rect(x - 1, y - 1, w + 2, n * h + 2, Muted);
+    for (int i = 0; i < n; i++) {
+        int k = popTop + i, id = Target + k;
+        region(id, x, y, w, h);
+        rect(x, y, w, h, id == hover || id == focus ? Hot : k == choice(popup) ? Active : Well);
+        label(&screen, x + 6, y, w - 10, h, option(popup, k), 0, 0, Ink);
+        y += h;
+    }
+}
+static void draw(void) {
+    if (logView && page != 5 && IsWindowVisible(logView))
+        ShowWindow(logView, SW_HIDE);
+    const Page *p = &pages[page];
+    int height = screen.height;
+    int content = d(p->height);
+    maxScroll = max(0, content - height);
+    int sb = maxScroll ? d(14) : 0;
+    int start = d(198), left = start + d(26), gap = d(8),
+        width = screen.width - start - sb - 2 * (d(26) + gap);
+    scroll[page] = min(maxScroll, scroll[page]);
+    count = 0;
+    rect(0, 0, screen.width, height, BG);
+    rect(0, 0, start, height, Side);
+    label(&screen, d(22), d(14), d(166), d(36), L"DIVA  /  XInput", 1, 0, Ink);
+    int y = 63;
+    for (int i = 0; i < 7; i++) {
+        if (i == 0 || i == 4) {
+            label(&screen, d(22), d(y), d(150), d(33),
+                  i == 0 ? T("控制器", "CONTROLLER", "コントローラー")
+                         : T("系統", "SYSTEM", "システム"),
+                  0, 0, Muted);
+            y += 35;
+        }
+        region(i + 1, d(10), d(y), d(178), d(41));
+        if (i == page || i + 1 == hover)
+            rect(d(10), d(y), d(178), d(41), i + 1 == hover ? Hot : Active);
+        label(&screen, d(10) + d(9), d(y), d(178) - d(9), d(41), pages[i].cells[0].text[lang()],
+              i == page, 0, i == page ? Blue : Ink);
+        y += 43 + (i == 3 ? 14 : 0);
+    }
+    wchar_t state[128];
+    swprintf(state, 128, L"●  %ls", status());
+    label(&screen, d(22), d(y + 24), d(168), d(37), state, 0, 0,
+          view.input.Connected      ? Green
+          : view.status == Multiple ? Gold
+                                    : Muted);
+    for (int j = 0; j < p->count; j++) {
+        const Band *b = &p->bands[j];
+        int inset = b->bg == BG ? 0 : d(14), x = left + inset, top = d(b->y) - scroll[page],
+            h = d(b->h);
+        int total = width - inset * 2 - gap * (b->n - 1);
+        if (b->bg != BG)
+            rect(left, top, width, h, b->bg);
+        for (int i = 0; i < b->n; i++) {
+            const Cell *c = &p->cells[b->first + i];
+            int cw = i == b->n - 1 ? left + width - inset - x : total * b->weights[i] / 100;
+            int ch = c->kind == UiButton ? gap * 4 + gap / 4 : c->kind == UiDropdown ? d(28) : h;
+            paint_cell(c, b->first + i, x, top + (h - ch) / 2, cw, ch);
+            x += cw + gap;
+        }
+    }
+    if (sb) {
+        int th = max(36, height * height / content),
+            ty = scroll[page] * max(1, height - th) / maxScroll, m = max(2, sb / 5);
+        thumb = (RECT){screen.width - sb + m, ty + 2, screen.width - m, ty + 2 + max(20, th - 4)};
+        rect(screen.width - sb, 0, sb, height, Well);
+        rect(thumb.left, thumb.top, sb - 2 * m, thumb.bottom - thumb.top,
+             dragging ? 0x667d94 : 0x4a5b6e);
+    }
+    if (popup >= 0)
+        draw_popup();
+}
+static void refresh(void) { InvalidateRect(window, NULL, FALSE); }
+static void error(const wchar_t *s) { MessageBoxW(window, s, APP, MB_ICONERROR); }
+static void configure(bool reconnect) {
+    AcquireSRWLockExclusive(&bridge.lock);
+    bridge.enabled = enabled && !offline;
+    bridge.config = o;
+    if (reconnect)
+        SetEvent(bridge.change);
+    ReleaseSRWLockExclusive(&bridge.lock);
+}
+static void save(void) {
+    configure(false);
+    if (!save_profile(profile, &o))
+        error(T("設定檔寫入失敗", "Could not save settings", "設定の保存に失敗しました"));
+}
+static bool choose(wchar_t path[MAX_PATH], bool open, bool csv) {
+    OPENFILENAMEW d = {.lStructSize = sizeof d,
+                       .hwndOwner = window,
+                       .lpstrFile = path,
+                       .nMaxFile = MAX_PATH,
+                       .lpstrFilter = csv ? L"CSV\0*.csv\0" : L"Settings\0*.ini\0",
+                       .lpstrDefExt = csv ? L"csv" : L"ini",
+                       .Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
+                                (open ? OFN_FILEMUSTEXIST : OFN_OVERWRITEPROMPT)};
+    return open ? GetOpenFileNameW(&d) : GetSaveFileNameW(&d);
+}
+
+static void export_data(bool events) {
+    if (!events) {
+        AcquireSRWLockExclusive(&bridge.lock);
+        recording = bridge.record = false;
+        samples = bridge.count;
+        ReleaseSRWLockExclusive(&bridge.lock);
+        pending = true;
+    }
+    wchar_t path[MAX_PATH] = {0};
+    if (!choose(path, false, true))
+        return;
+    FILE *f = _wfopen(path, L"wb");
+    bool success = false;
+    if (f) {
+        if (events) {
+            fprintf(f, "\xef\xbb\xbf"
+                       "event\r\n");
+            for (int i = max(0, logCount - 250); i < logCount; i++) {
+                char buf[512];
+                WideCharToMultiByte(CP_UTF8, 0, logRows[i % 250], -1, buf, sizeof buf, NULL, NULL);
+                fprintf(f, "%s\r\n", buf);
+            }
+        } else {
+            fprintf(f, "us,mode,length,hex\r\n");
+            for (int i = 0; i < samples; i++) {
+                Sample *a = &bridge.samples[i];
+                fprintf(f, "%lld,%s,%d,", a->us - bridge.samples[0].us,
+                        a->mode == 1   ? "NORMAL"
+                        : a->mode == 2 ? "ARCADE"
+                                       : "Unspecified",
+                        a->length);
+                for (int j = 0; j < a->length; j++)
+                    fprintf(f, "%s%02X", j ? "-" : "", a->bytes[j]);
+                fprintf(f, "\r\n");
+            }
+        }
+        success = !ferror(f);
+        if (fclose(f))
+            success = false;
+    }
+    if (!success)
+        error(T("寫入失敗", "Write failed", "書き込み失敗"));
+    else if (!events)
+        pending = false;
+}
+static void action(int id) {
+    int oldLearn = learning;
+    learning = -1;
+    if (popup >= 0 && id != Quit) {
+        if (id >= Target && id < Target + choices(popup)) {
+            int k = id - Target;
+            if (popup >= MapBase)
+                o.Map[popup - MapBase] = k;
+            else if (popup == Language) {
+                o.Japanese = k == 2;
+                o.English = k == 1;
+            } else if (popup == Deadzone)
+                o.Deadzone = k / 100.;
+            else
+                *values[popup - Engine] = low[popup - Engine] + step[popup - Engine] * k;
+            save();
+        }
+        popup = -1;
+        focus = 0;
+        return;
+    }
+    if (id >= 1 && id <= 7) {
+        page = id - 1;
+        return;
+    }
+    if ((id >= MapBase && id < MapBase + 18) || id == Language ||
+        (id >= Engine && id <= Deadzone)) {
+        for (int i = 0; i < count; i++)
+            if (regions[i].id == id)
+                anchor = regions[i].rect;
+        popup = id;
+        int n = visible_options();
+        popTop = min(choices(id) - n, max(0, choice(id) - n / 2));
+        focus = Target + choice(id);
+        return;
+    }
+    if (id >= LearnBase && id < LearnBase + 18) {
+        if (oldLearn != id - LearnBase)
+            learning = id - LearnBase;
+        learnCycle = view.cycle;
+        learnSession = view.session;
+        return;
+    }
+    if (id >= Flag && id < Flag + 8) {
+        int *v = flags[id - Flag];
+        *v = !*v;
+        if (id == Flag + 6)
+            configure(true);
+    } else
+        switch (id) {
+        case Driver:
+            ShellExecuteW(window, L"open", L"https://github.com/nefarius/ViGEmBus/releases", NULL,
+                          NULL, SW_SHOWNORMAL);
+            return;
+        case Toggle:
+            enabled = !enabled;
+            configure(true);
+            return;
+        case Reconnect:
+            enabled = true;
+            configure(true);
+            return;
+        case Swap: {
+            int tmp = o.Map[2];
+            o.Map[2] = o.Map[3];
+            o.Map[3] = tmp;
+            break;
+        }
+        case Defaults: {
+            MappingOptions d = defaults();
+            o.SliderTriggerPct = d.SliderTriggerPct;
+            o.SliderReversalPct = d.SliderReversalPct;
+            o.SliderHoldMs = d.SliderHoldMs;
+            o.SliderMinPulseMs = d.SliderMinPulseMs;
+            o.SliderGlitchFrames = d.SliderGlitchFrames;
+            o.SliderOutputPct = d.SliderOutputPct;
+            o.SliderCenterBridge = d.SliderCenterBridge;
+            break;
+        }
+        case ResetKeys: {
+            MappingOptions d = defaults();
+            memcpy(o.Map, d.Map, sizeof o.Map);
+            memcpy(o.Bits, d.Bits, sizeof o.Bits);
+            break;
+        }
+        case Login: {
+            HKEY key;
+            LSTATUS result = RegCreateKeyExW(HKEY_CURRENT_USER, RUNKEY, 0, NULL, 0, KEY_SET_VALUE,
+                                             NULL, &key, NULL);
+            if (result == ERROR_SUCCESS) {
+                result = login ? RegDeleteValueW(key, APP)
+                               : RegSetValueExW(key, APP, 0, REG_SZ, (BYTE *)startup,
+                                                (DWORD)((wcslen(startup) + 1) * sizeof(wchar_t)));
+                RegCloseKey(key);
+            }
+            if (result == ERROR_SUCCESS)
+                login = !login;
+            else
+                error(T("登入設定失敗", "Startup setting failed", "設定に失敗しました"));
+            return;
+        }
+        case Import:
+        case Export: {
+            wchar_t path[MAX_PATH] = {0};
+            bool open = id == Import;
+            if (!choose(path, open, false))
+                return;
+            if (!open) {
+                if (!save_profile(path, &o))
+                    error(L"INI export failed");
+                return;
+            }
+            if (!load_profile(path, &o)) {
+                error(L"Invalid settings.ini");
+                return;
+            }
+            break;
+        }
+        case Record:
+            if (recording || pending)
+                export_data(false);
+            else {
+                AcquireSRWLockExclusive(&bridge.lock);
+                bridge.count = samples = 0;
+                recording = bridge.record = true;
+                ReleaseSRWLockExclusive(&bridge.lock);
+            }
+            return;
+        case ExportLog:
+            export_data(true);
+            return;
+        case Quit:
+            if ((pending || recording) &&
+                MessageBoxW(window,
+                            T("放棄尚未匯出的擷取？", "Discard unsaved capture?",
+                              "未保存の記録を破棄しますか？"),
+                            APP, MB_YESNO | MB_DEFBUTTON2) != IDYES)
+                return;
+            DestroyWindow(window);
+            return;
+        default:
+            return;
+        }
+    save();
+}
+static void update(void) {
+    Snapshot last = view;
+    AcquireSRWLockShared(&bridge.lock);
+    view = bridge.view;
+    samples = bridge.count;
+    ReleaseSRWLockShared(&bridge.lock);
+    if (view.status != last.status)
+        note(status());
+    if (!view.input.Connected || learnSession != view.session)
+        learning = -1;
+    if (!IsWindowVisible(window) || IsIconic(window))
+        return;
+    if (page == 2) {
+        history[cursor][0] = view.input.Connected ? (view.input.LX - 2048) * 16 : 0;
+        history[cursor][1] = view.input.Connected ? (view.input.RX - 2048) * 16 : 0;
+        history[cursor][2] =
+            view.status == Monitor ? view.slider.LeftDir * 32767 : view.output.sThumbLX;
+        history[cursor][3] =
+            view.status == Monitor ? view.slider.RightDir * 32767 : view.output.sThumbRX;
+        cursor = (cursor + 1) % 140;
+        if (used < 140)
+            used++;
+    }
+    if (learning >= 0 && view.cycle != learnCycle) {
+        int bit = view.lastBit, i = learning;
+        learning = -1;
+        wchar_t msg[128];
+        swprintf(msg, 128, L"%ls  ←  B%d.%d", keys[i], 3 + bit / 8, bit % 8);
+        if (MessageBoxW(window, msg, APP, MB_YESNO) == IDYES) {
+            for (int j = 0; j < 18; j++)
+                if (o.Bits[j] == bit)
+                    o.Bits[j] = o.Bits[i];
+            o.Bits[i] = bit;
+            save();
+        }
+        refresh();
+    }
+    bool changed = last.status != view.status || last.cycle != view.cycle ||
+                   last.input.Buttons != view.input.Buttons;
+    if (page == 0 || page == 3)
+        changed |= last.input.LY != view.input.LY || last.input.RY != view.input.RY ||
+                   last.input.LX != view.input.LX || last.input.RX != view.input.RX;
+    if (page == 0)
+        changed |=
+            last.hz != view.hz || last.input.LX != view.input.LX || last.input.RX != view.input.RX;
+    if (page == 3)
+        changed |= memcmp(&last.output, &view.output, sizeof view.output) != 0;
+    if (page == 5)
+        changed |= memcmp(&last, &view, sizeof view) != 0;
+    if ((page == 2 && (view.input.Connected || used < 140)) || changed)
+        refresh();
+}
+static void restore(void) {
+    ShowWindow(window, SW_RESTORE);
+    SetForegroundWindow(window);
+    refresh();
+}
+static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_THEMECHANGED:
+        if (checks) {
+            CloseThemeData(checks);
+            checks = NULL;
+        }
+        refresh();
+        return 0;
+    case WM_CTLCOLORSTATIC:
+        SetTextColor((HDC)wp, RGB(229, 234, 240));
+        SetBkColor((HDC)wp, RGB(28, 36, 46));
+        return (LRESULT)logBrush;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        if (resize_surface(&screen, rc.right, rc.bottom, GetDpiForWindow(hwnd) / 96., o.Japanese)) {
+            draw();
+            BitBlt(dc, 0, 0, rc.right, rc.bottom, screen.dc, 0, 0, SRCCOPY);
+            GdiFlush();
+        }
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_TIMER:
+        update();
+        return 0;
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO *mm = (MINMAXINFO *)lp;
+        mm->ptMinTrackSize.x = MulDiv(800, GetDpiForWindow(hwnd), 96);
+        mm->ptMinTrackSize.y = MulDiv(500, GetDpiForWindow(hwnd), 96);
+        return 0;
+    }
+    case WM_MOUSEWHEEL: {
+        int delta = GET_WHEEL_DELTA_WPARAM(wp);
+        if (popup >= 0) {
+            popTop -= delta / 40;
+            popTop = max(0, min(choices(popup) - visible_options(), popTop));
+        } else {
+            scroll[page] -= delta * d(90) / 120;
+            scroll[page] = max(0, min(maxScroll, scroll[page]));
+        }
+        refresh();
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        hover = 0;
+        refresh();
+        return 0;
+    case WM_MOUSEMOVE: {
+        if (dragging) {
+            int dy = GET_Y_LPARAM(lp) - dragY;
+            int pos =
+                dragStart + dy * maxScroll / max(1, screen.height - (thumb.bottom - thumb.top + 4));
+            scroll[page] = min(maxScroll, max(0, pos));
+            refresh();
+            return 0;
+        }
+        TRACKMOUSEEVENT track = {sizeof track, TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&track);
+        int id = hit(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        if (hover != id) {
+            hover = id;
+            refresh();
+        }
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        dragging = false;
+        pressed = 0;
+        refresh();
+        return 0;
+    case WM_LBUTTONDOWN:
+        if (popup < 0 && maxScroll && GET_X_LPARAM(lp) >= screen.width - d(14)) {
+            dragY = GET_Y_LPARAM(lp);
+            dragStart = scroll[page];
+            if (dragY < thumb.top)
+                scroll[page] = max(0, dragStart - screen.height);
+            else if (dragY >= thumb.bottom)
+                scroll[page] = min(maxScroll, dragStart + screen.height);
+            else {
+                dragging = true;
+                SetCapture(hwnd);
+            }
+            refresh();
+            return 0;
+        }
+        pressed = hit(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+        SetCapture(hwnd);
+        refresh();
+        return 0;
+    case WM_LBUTTONUP: {
+        int id = pressed;
+        pressed = 0;
+        ReleaseCapture();
+        if (id == hit(GET_X_LPARAM(lp), GET_Y_LPARAM(lp))) {
+            focus = 0;
+            action(id);
+        }
+        refresh();
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (popup >= 0 && (wp == VK_UP || wp == VK_DOWN)) {
+            int k = focus - Target + (wp == VK_UP ? -1 : 1);
+            k = min(choices(popup) - 1, max(0, k));
+            focus = Target + k;
+            popTop = max(k - visible_options() + 1, min(popTop, k));
+            refresh();
+            return 0;
+        }
+        if (wp == VK_PRIOR || wp == VK_NEXT || wp == VK_HOME || wp == VK_END) {
+            int pos = wp == VK_HOME  ? 0
+                      : wp == VK_END ? maxScroll
+                                     : scroll[page] + (wp == VK_PRIOR ? -1 : 1) * screen.height;
+            scroll[page] = max(0, min(maxScroll, pos));
+            popup = -1;
+            refresh();
+            return 0;
+        }
+        if (wp == VK_ESCAPE) {
+            learning = popup = -1;
+            focus = 0;
+        } else if (count && (wp == VK_TAB || wp == VK_DOWN || wp == VK_UP)) {
+            int i = 0;
+            while (i < count && regions[i].id != focus)
+                i++;
+            int delta = wp == VK_UP || (wp == VK_TAB && GetKeyState(VK_SHIFT) < 0) ? -1 : 1;
+            Region next = regions[i == count ? 0 : (i + delta + count) % count];
+            focus = next.id;
+            if (popup < 0 && focus > 7) {
+                if (next.rect.top < 0)
+                    scroll[page] += next.rect.top;
+                else if (next.rect.bottom > screen.height)
+                    scroll[page] += next.rect.bottom - screen.height;
+            }
+        } else if (wp == VK_RETURN || wp == VK_SPACE || wp == VK_F4)
+            action(focus);
+        refresh();
+        return 0;
+    case WM_DPICHANGED: {
+        RECT *r = (RECT *)lp;
+        SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                     SWP_NOZORDER);
+        return 0;
+    }
+    case WM_POWERBROADCAST:
+        if (wp == PBT_APMSUSPEND || wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
+            AcquireSRWLockExclusive(&bridge.lock);
+            bridge.suspended = wp == PBT_APMSUSPEND;
+            SetEvent(bridge.change);
+            ReleaseSRWLockExclusive(&bridge.lock);
+        }
+        return TRUE;
+    case TRAY_MSG:
+        if (lp == WM_LBUTTONDBLCLK)
+            restore();
+        else if (lp == WM_RBUTTONUP) {
+            POINT pt;
+            GetCursorPos(&pt);
+            HMENU menu = CreatePopupMenu();
+            AppendMenuW(menu, MF_STRING, 1, T("顯示主視窗", "Show", "メイン画面を表示"));
+            AppendMenuW(menu, MF_STRING, 2, T("結束", "Quit", "終了"));
+            SetForegroundWindow(hwnd);
+            int id =
+                TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+            DestroyMenu(menu);
+            if (id == 1)
+                restore();
+            if (id == 2)
+                action(Quit);
+        }
+        return 0;
+    case WM_SIZE:
+        popup = -1;
+        InvalidateRect(hwnd, NULL, FALSE);
+        if (wp == SIZE_MINIMIZED && o.Tray && trayOk)
+            ShowWindow(hwnd, SW_HIDE);
+        return 0;
+    case WM_CLOSE:
+        if (o.Tray && trayOk && enabled)
+            ShowWindow(hwnd, SW_HIDE);
+        else
+            action(Quit);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int smoke_test(void) {
+    for (int z = 4; z <= 8; z++) {
+        for (int langId = 0; langId < 3; langId++) {
+            o.English = langId == 1;
+            o.Japanese = langId == 2;
+            if (!resize_surface(&screen, 1020 * z / 4, 706 * z / 4, z / 4., o.Japanese))
+                return 2;
+            for (page = 0; page < 7; page++) {
+                scroll[page] = 0;
+                draw();
+                if (count < 7 || hit(d(32), d(110)) != 1 || screen.pixels[0] != Side)
+                    return 3;
+                if (page == 1) {
+                    action(MapBase);
+                    draw();
+                    if (count != visible_options())
+                        return 4;
+                    popup = -1;
+                }
+                if (maxScroll) {
+                    scroll[page] = maxScroll;
+                    draw();
+                }
+            }
+        }
+    }
+    free_surface(&screen);
+    free_panel();
+    if (checks)
+        CloseThemeData(checks);
+    if (logBrush)
+        DeleteObject(logBrush);
+    return renderFailed ? 5 : 0;
+}
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE previous, LPWSTR args, int show) {
+    (void)previous;
+    (void)show;
+    o = defaults();
+    if (!wcscmp(args, L"--smoke"))
+        return smoke_test();
+    HANDLE mutex = CreateMutexW(NULL, FALSE, L"DivaXInputBridge_SingleInstance");
+    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS)
+        return 1;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    wchar_t exe[MAX_PATH];
+    DWORD len = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (!len || len >= MAX_PATH - 16)
+        return 1;
+    wcscpy(profile, exe);
+    wcscpy(wcsrchr(profile, L'\\') + 1, L"settings.ini");
+    swprintf(startup, MAX_PATH + 16, L"\"%ls\" --min", exe);
+    wchar_t current[MAX_PATH + 16];
+    DWORD n = sizeof current;
+    login = RegGetValueW(HKEY_CURRENT_USER, RUNKEY, APP, RRF_RT_REG_SZ, NULL, current, &n) ==
+                ERROR_SUCCESS &&
+            !wcscmp(current, startup);
+    if (GetFileAttributesW(profile) != INVALID_FILE_ATTRIBUTES && !load_profile(profile, &o)) {
+        error(L"Invalid settings.ini. Back up or repair the file before starting.");
+        return 1;
+    }
+    offline = !wcscmp(args, L"--no-hid") || !wcscmp(args, L"--no-hid --no-vigem");
+    enabled = o.Auto && !offline;
+    bridge.change = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!bridge.change)
+        return 1;
+    configure(false);
+    WNDCLASSW wc = {.hInstance = inst,
+                    .lpfnWndProc = proc,
+                    .lpszClassName = L"DivaBridgeC17",
+                    .hCursor = LoadCursorW(NULL, IDC_ARROW),
+                    .hIcon = LoadIconW(NULL, IDI_APPLICATION)};
+    if (!RegisterClassW(&wc))
+        return 1;
+    RECT work;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    double scale = GetDpiForSystem() / 96.;
+    RECT r = {0, 0, (int)nearbyint(1020 * scale), (int)nearbyint(706 * scale)};
+    DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, GetDpiForSystem());
+    int w = min(work.right - work.left, r.right - r.left),
+        h = min(work.bottom - work.top, r.bottom - r.top);
+    window = CreateWindowW(wc.lpszClassName, APP, style, (work.right + work.left - w) / 2,
+                           (work.bottom + work.top - h) / 2, w, h, NULL, NULL, inst, NULL);
+    if (!window)
+        return 1;
+    logBrush = CreateSolidBrush(RGB(28, 36, 46));
+    logView = CreateWindowExW(0, L"EDIT", L"",
+                              WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                              0, 0, 0, 0, window, NULL, inst, NULL);
+    note(T("未連接", "Disconnected", "未接続"));
+    thread = CreateThread(NULL, 0, worker, &bridge, 0, NULL);
+    if (!thread)
+        return 1;
+    tray = (NOTIFYICONDATAW){.cbSize = sizeof tray,
+                             .hWnd = window,
+                             .uID = 1,
+                             .uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP,
+                             .uCallbackMessage = TRAY_MSG,
+                             .hIcon = wc.hIcon};
+    wcscpy(tray.szTip, APP);
+    trayOk = Shell_NotifyIconW(NIM_ADD, &tray);
+    if (!trayOk || wcscmp(args, L"--min"))
+        ShowWindow(window, SW_SHOW);
+    SetTimer(window, 1, 20, NULL);
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    AcquireSRWLockExclusive(&bridge.lock);
+    bridge.exit = true;
+    SetEvent(bridge.change);
+    ReleaseSRWLockExclusive(&bridge.lock);
+    if (trayOk)
+        Shell_NotifyIconW(NIM_DELETE, &tray);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    CloseHandle(bridge.change);
+    CloseHandle(mutex);
+    free_surface(&screen);
+    free_panel();
+    if (checks)
+        CloseThemeData(checks);
+    if (logBrush)
+        DeleteObject(logBrush);
+    return 0;
+}
