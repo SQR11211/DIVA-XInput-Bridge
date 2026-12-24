@@ -28,7 +28,8 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
         return INVALID_HANDLE_VALUE;
     SP_DEVICE_INTERFACE_DATA data = {.cbSize = sizeof(data)};
     wchar_t path[4096] = {0};
-    DWORD failure = ERROR_SUCCESS;
+    // A single unreadable interface does not invalidate another verified match.
+    DWORD failure = ERROR_SUCCESS, detailError = ERROR_SUCCESS;
     for (DWORD i = 0;; i++) {
         if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &data)) {
             DWORD code = GetLastError();
@@ -37,16 +38,19 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
             break;
         }
         DWORD size = 0;
-        SetupDiGetDeviceInterfaceDetailW(set, &data, NULL, 0, &size, NULL);
-        if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) {
-            failure = GetLastError();
+        BOOL sized = SetupDiGetDeviceInterfaceDetailW(set, &data, NULL, 0, &size, NULL);
+        DWORD code = sized ? ERROR_SUCCESS : GetLastError();
+        if (code != ERROR_INSUFFICIENT_BUFFER || size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) {
+            if (code == ERROR_NOT_ENOUGH_MEMORY || code == ERROR_OUTOFMEMORY) {
+                failure = code;
+                break;
+            }
+            detailError = code && code != ERROR_INSUFFICIENT_BUFFER ? code : ERROR_INVALID_DATA;
             continue;
         }
         SP_DEVICE_INTERFACE_DETAIL_DATA_W *d = malloc(size);
         if (!d) {
             failure = ERROR_NOT_ENOUGH_MEMORY;
-            *multiple = false;
-            *path = 0;
             break;
         }
         d->cbSize = sizeof(*d);
@@ -70,11 +74,20 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
                 }
                 CloseHandle(f);
             }
-        } else
-            failure = GetLastError();
+        } else {
+            detailError = GetLastError();
+            if (detailError == ERROR_NOT_ENOUGH_MEMORY || detailError == ERROR_OUTOFMEMORY)
+                failure = detailError;
+        }
         free(d);
+        if (failure)
+            break;
     }
     SetupDiDestroyDeviceInfoList(set);
+    if (failure)
+        *multiple = false;
+    else if (!*path)
+        failure = detailError;
     if (!*path || *multiple || failure) {
         SetLastError(failure);
         return INVALID_HANDLE_VALUE;

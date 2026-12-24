@@ -6,11 +6,18 @@
 #include <hidsdi.h>
 #include <setupapi.h>
 #include <stdlib.h>
-// Only the named pipe impersonates a HID. The optional live checks use the real APIs.
+// Scripted SetupDi scans use NUL for matched paths. Live checks use the real APIs.
+static const char *scan;
+static char entry;
 static HANDLE pipeHid;
 static unsigned probes, online, frequencyQueries;
 static USHORT vendor = 0x057e, product = 0x2009;
 static BOOLEAN test_attributes(HANDLE file, PHIDD_ATTRIBUTES attr) {
+    if (scan) {
+        attr->VendorID = 0x057e;
+        attr->ProductID = 0x2009;
+        return TRUE;
+    }
     if (!pipeHid || file != pipeHid)
         return HidD_GetAttributes(file, attr);
     if (attr->Size != sizeof *attr || ++probes > online)
@@ -23,8 +30,7 @@ static BOOL test_frequency(LARGE_INTEGER *value) {
     frequencyQueries++;
     return QueryPerformanceFrequency(value);
 }
-// Simulate one interface whose detail buffer cannot be allocated. Never open a device.
-static bool oom, emptyScan, missingClient;
+static bool missingClient;
 static HMODULE test_load(LPCWSTR name, HANDLE file, DWORD flags) {
     if (!missingClient)
         return LoadLibraryExW(name, file, flags);
@@ -32,25 +38,43 @@ static HMODULE test_load(LPCWSTR name, HANDLE file, DWORD flags) {
     return NULL;
 }
 static BOOL fake_enum(DWORD index) {
-    if (!emptyScan && !index)
+    entry = scan[index];
+    if (entry && entry != 'E')
         return TRUE;
-    SetLastError(ERROR_NO_MORE_ITEMS);
+    SetLastError(entry == 'E' ? ERROR_GEN_FAILURE : ERROR_NO_MORE_ITEMS);
     return FALSE;
 }
 static unsigned destroyed;
-static BOOL fake_size(DWORD *size) {
-    if (size)
-        *size = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+static BOOL fake_detail(SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail, DWORD *size) {
+    if (size && entry != 'S' && entry != 'O') {
+        *size = sizeof(*detail) + 4 * sizeof(wchar_t);
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (detail && entry == 'M') {
+        wcscpy(detail->DevicePath, L"NUL");
+        return TRUE;
+    }
+    SetLastError(entry == 'O' || entry == 'B' ? ERROR_NOT_ENOUGH_MEMORY : ERROR_ACCESS_DENIED);
     return FALSE;
 }
-#define SetupDiGetClassDevsW(...) (oom ? (HDEVINFO) & oom : SetupDiGetClassDevsW(__VA_ARGS__))
+static NTSTATUS fake_caps(HIDP_CAPS *caps) {
+    *caps = (HIDP_CAPS){
+        .UsagePage = 1, .Usage = 4, .InputReportByteLength = 64, .OutputReportByteLength = 64};
+    return HIDP_STATUS_SUCCESS;
+}
+#define SetupDiGetClassDevsW(...) (scan ? (HDEVINFO) & scan : SetupDiGetClassDevsW(__VA_ARGS__))
 #define SetupDiEnumDeviceInterfaces(set, dev, guid, i, data)                                       \
-    (oom ? fake_enum(i) : SetupDiEnumDeviceInterfaces(set, dev, guid, i, data))
+    (scan ? fake_enum(i) : SetupDiEnumDeviceInterfaces(set, dev, guid, i, data))
 #define SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev)                               \
-    (oom ? fake_size(size) : SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev))
+    (scan ? fake_detail(d, size) : SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev))
 #define SetupDiDestroyDeviceInfoList(set)                                                          \
-    (oom ? (BOOL)++destroyed : SetupDiDestroyDeviceInfoList(set))
-#define malloc(n) (oom ? NULL : malloc(n))
+    (scan ? (BOOL)++destroyed : SetupDiDestroyDeviceInfoList(set))
+#define HidD_GetPreparsedData(f, p)                                                                \
+    (scan ? (*(p) = (PHIDP_PREPARSED_DATA) & scan, TRUE) : HidD_GetPreparsedData(f, p))
+#define HidP_GetCaps(p, c) (scan ? fake_caps(c) : HidP_GetCaps(p, c))
+#define HidD_FreePreparsedData(p) (scan ? TRUE : HidD_FreePreparsedData(p))
+#define malloc(n) (entry == 'A' ? NULL : malloc(n))
 #define LoadLibraryExW test_load
 #define HidD_GetAttributes test_attributes
 #define QueryPerformanceFrequency test_frequency
@@ -58,6 +82,9 @@ static BOOL fake_size(DWORD *size) {
 #undef QueryPerformanceFrequency
 #undef HidD_GetAttributes
 #undef LoadLibraryExW
+#undef HidD_GetPreparsedData
+#undef HidP_GetCaps
+#undef HidD_FreePreparsedData
 #undef malloc
 #undef SetupDiDestroyDeviceInfoList
 #undef SetupDiGetDeviceInterfaceDetailW
@@ -252,8 +279,25 @@ static void expect_status(enum Status expected) {
     }
     REQUIRE(false);
 }
+// M = match, S/D = size/detail failure, O/B = OOM in either call,
+// A = allocation failure, E = fatal enumeration error.
+static void test_scan(const char *steps, bool found, bool multiple, DWORD error) {
+    scan = steps;
+    unsigned before = destroyed;
+    bool many = false, writable = false;
+    HANDLE f = find_hid(&many, &writable);
+    DWORD code = GetLastError();
+    REQUIRE(destroyed == before + 1 && many == multiple && writable == found);
+    REQUIRE((f != INVALID_HANDLE_VALUE) == found);
+    if (found)
+        REQUIRE(CloseHandle(f));
+    else
+        REQUIRE(code == error);
+    scan = NULL;
+    entry = 0;
+}
 static void test_idle(bool missing) {
-    emptyScan = missing;
+    scan = missing ? "" : "A";
     destroyed = 0;
     Bridge *b = &testBridge;
     b->exit = false;
@@ -297,16 +341,24 @@ int main(int argc, char **argv) {
     }
     if (argc != 1)
         return 2;
-    bool multiple = true, writable = true;
-    oom = true;
-    REQUIRE(find_hid(&multiple, &writable) == INVALID_HANDLE_VALUE);
-    REQUIRE(!multiple && !writable && destroyed == 1);
+    test_scan("SM", true, false, 0);
+    test_scan("MS", true, false, 0);
+    test_scan("DM", true, false, 0);
+    test_scan("MD", true, false, 0);
+    test_scan("S", false, false, ERROR_ACCESS_DENIED);
+    test_scan("D", false, false, ERROR_ACCESS_DENIED);
+    test_scan("MDM", false, true, 0);
+    test_scan("ME", false, false, ERROR_GEN_FAILURE);
+    test_scan("MO", false, false, ERROR_NOT_ENOUGH_MEMORY);
+    test_scan("BM", false, false, ERROR_NOT_ENOUGH_MEMORY);
+    test_scan("MA", false, false, ERROR_NOT_ENOUGH_MEMORY);
+    puts("11 HID scan ordering and error cases passed");
     REQUIRE(retry_delay(0) == 150 && retry_delay(1) == 300 && retry_delay(2) == 600 &&
             retry_delay(3) == INFINITE);
     test_idle(true);
     test_idle(false);
-    oom = false;
-    emptyScan = false;
+    scan = NULL;
+    entry = 0;
     missingClient = true;
     Pad pad = {0};
     REQUIRE(!attach(&pad, &testBridge) && !pad.dll && !pad.added);
