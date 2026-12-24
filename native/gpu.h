@@ -3,7 +3,8 @@
 #pragma once
 #include "raster.h"
 #ifdef BRIDGE_GPU_TEST
-extern Surface *gpu_capture;
+bool gpu_released(void);
+extern Surface *gpu_capture; // Optional readback for window tests.
 #endif
 bool gpu_prepare(HWND hwnd, int width, int height, int rows);
 bool gpu_present(const Surface *sheet, RECT dirty, int left, int right, int offset,

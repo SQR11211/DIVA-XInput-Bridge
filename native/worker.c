@@ -7,7 +7,13 @@
 #include <string.h>
 #include <xinput.h>
 
+static bool target_hid(HANDLE file) {
+    HIDD_ATTRIBUTES attr = {.Size = sizeof attr};
+    return HidD_GetAttributes(file, &attr) && attr.VendorID == 0x057e && attr.ProductID == 0x2009;
+}
+
 static HANDLE find_hid(bool *multiple, bool *writeable) {
+    *multiple = *writeable = false;
     GUID guid;
     HidD_GetHidGuid(&guid);
     HDEVINFO set = SetupDiGetClassDevsW(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -22,17 +28,16 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
             continue;
         SP_DEVICE_INTERFACE_DETAIL_DATA_W *d = malloc(size);
         if (!d) {
-            *multiple = true;
-            break;
+            SetupDiDestroyDeviceInfoList(set);
+            *multiple = false;
+            return INVALID_HANDLE_VALUE;
         }
         d->cbSize = sizeof(*d);
         if (SetupDiGetDeviceInterfaceDetailW(set, &data, d, size, NULL, NULL)) {
             HANDLE f = CreateFileW(d->DevicePath, 0, 3, NULL, OPEN_EXISTING, 0, NULL);
             if (f != INVALID_HANDLE_VALUE) {
-                HIDD_ATTRIBUTES a = {.Size = sizeof a};
                 PHIDP_PREPARSED_DATA p;
-                if (HidD_GetAttributes(f, &a) && a.VendorID == 0x057e && a.ProductID == 0x2009 &&
-                    HidD_GetPreparsedData(f, &p)) {
+                if (target_hid(f) && HidD_GetPreparsedData(f, &p)) {
                     HIDP_CAPS c;
                     if (HidP_GetCaps(p, &c) == HIDP_STATUS_SUCCESS && c.UsagePage == 1 &&
                         c.Usage == 4 && c.InputReportByteLength == 64 &&
@@ -77,7 +82,8 @@ static int transfer(HANDLE file, HANDLE change, HANDLE done, bool write, uint8_t
         // The pending request owns both stack objects until completion, even on cancellation.
         CancelIoEx(file, &ov);
         GetOverlappedResult(file, &ov, &n, TRUE);
-        return rc == WAIT_TIMEOUT ? 0 : -1;
+        // Only an attached controller may pause without ending the session.
+        return rc == WAIT_TIMEOUT && !write && target_hid(file) ? 0 : -1;
     }
     return GetOverlappedResult(file, &ov, &n, FALSE) ? (int)n : -1;
 }
@@ -181,13 +187,17 @@ fail:
     return false;
 }
 static int64_t timestamp(void) {
-    LARGE_INTEGER q, f;
+    // Only the input thread calls timestamp(), including during session setup.
+    static LARGE_INTEGER f;
+    LARGE_INTEGER q;
+    if (!f.QuadPart)
+        QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&q);
-    QueryPerformanceFrequency(&f);
     return q.QuadPart / f.QuadPart * 1000000 + q.QuadPart % f.QuadPart * 1000000 / f.QuadPart;
 }
-static void publish(Bridge *b, Snapshot v) {
+static void publish_idle(Bridge *b, Snapshot v) {
     AcquireSRWLockExclusive(&b->lock);
+    b->inSession = false;
     b->view = v;
     ReleaseSRWLockExclusive(&b->lock);
 }
@@ -262,20 +272,24 @@ DWORD WINAPI worker(void *ctx) {
         if (quit)
             break;
         if (!run) {
-            publish(b, (Snapshot){0});
+            publish_idle(b, (Snapshot){0});
             WaitForSingleObject(b->change, INFINITE);
             continue;
         }
-        publish(b, (Snapshot){.status = Searching});
+        publish_idle(b, (Snapshot){.status = Searching});
         bool multiple = false, writable = false;
         HANDLE f = find_hid(&multiple, &writable);
         enum Status next = multiple ? Multiple : Searching;
         if (f != INVALID_HANDLE_VALUE) {
+            // Mark active before the handshake and ViGEm's own device notifications.
+            AcquireSRWLockExclusive(&b->lock);
+            b->inSession = true;
+            ReleaseSRWLockExclusive(&b->lock);
             next = Lost;
             run_session(b, f, done, writable, ++generation);
             CloseHandle(f);
         }
-        publish(b, (Snapshot){.status = next});
+        publish_idle(b, (Snapshot){.status = next});
         AcquireSRWLockShared(&b->lock);
         bool retry = b->config.Reconnect;
         ReleaseSRWLockShared(&b->lock);

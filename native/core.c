@@ -51,9 +51,7 @@ ReportKind decode(Session *session, const uint8_t *b, int length, int64_t now,
     state.LY = (b[7] >> 4) | (b[8] << 4);
     state.RX = b[9] | ((b[10] & 15) << 8);
     state.RY = (b[10] >> 4) | (b[11] << 4);
-    // A zero-filled payload has no plausible idle axis on this board.
-    if ((state.LX | state.LY | state.RX | state.RY) == 0)
-        return false;
+
     state.Buttons = (unsigned)(b[3] | b[4] << 8 | b[5] << 16) & 0xff3fff;
     state.Connected = true;
     session->replies = 0;

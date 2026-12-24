@@ -20,6 +20,93 @@ static void key(WPARAM k) {
     SendMessageW(window, WM_KEYDOWN, k, 0);
     repaint();
 }
+static bool notified(WPARAM change) {
+    ResetEvent(bridge.change);
+    SendMessageW(window, WM_DEVICECHANGE, change, 0);
+    return WaitForSingleObject(bridge.change, 0) == WAIT_OBJECT_0;
+}
+static int test_tray(void) {
+    bridge.change = CreateEventW(NULL, TRUE, FALSE, NULL);
+    CHECK(bridge.change);
+    // The real worker stays disabled, so this never enumerates or opens a controller.
+    CHECK(start_worker());
+    CHECK(GetThreadPriority(thread) == THREAD_PRIORITY_ABOVE_NORMAL);
+    AcquireSRWLockExclusive(&bridge.lock);
+    bridge.exit = true;
+    SetEvent(bridge.change);
+    ReleaseSRWLockExclusive(&bridge.lock);
+    CHECK(WaitForSingleObject(thread, 2000) == WAIT_OBJECT_0);
+    CloseHandle(thread);
+    thread = NULL;
+    bridge.exit = false;
+    o.Tray = o.Reconnect = 1;
+    enabled = trayOk = bridge.enabled = true;
+    CHECK(notified(DBT_DEVNODES_CHANGED) && notified(DBT_DEVICEARRIVAL));
+    CHECK(!notified(DBT_DEVICEREMOVECOMPLETE));
+    bridge.suspended = true;
+    CHECK(!notified(DBT_DEVNODES_CHANGED));
+    bridge.suspended = false;
+    bridge.enabled = false;
+    CHECK(!notified(DBT_DEVICEARRIVAL));
+    bridge.enabled = true;
+    o.Reconnect = 0;
+    CHECK(!notified(DBT_DEVICEARRIVAL));
+    o.Reconnect = 1;
+    bridge.inSession = true;
+    bridge.view.status = Running;
+    CHECK(!notified(DBT_DEVICEARRIVAL));
+    bridge.view.status = Paused;
+    CHECK(!notified(DBT_DEVNODES_CHANGED));
+
+    page = 2;
+    repaint();
+    bool accelerated = viewport != 0;
+    DWORD gdi = 0, handles = 0, lastGdi = 0, lastHandles = 0;
+    for (int i = 0; i < 12; i++) {
+        page = (i % 2) ? 5 : 2;
+        repaint();
+        if (page == 2) {
+            CHECK(!accelerated || viewport);
+            SetWindowPos(window, NULL, 0, 0, 830, 540, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+            repaint();
+            CHECK(!accelerated || viewport);
+            SetWindowPos(window, NULL, 0, 0, 1020, 706, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+            repaint();
+        } else
+            CHECK((HFONT)SendMessageW(logView, WM_GETFONT, 0, 0) == screen.font[3]);
+        if ((i / 2) % 2)
+            SendMessageW(window, WM_SIZE, SIZE_MINIMIZED, 0);
+        else
+            SendMessageW(window, WM_CLOSE, 0, 0);
+        CHECK(IsWindow(window) && !IsWindowVisible(window));
+        SendMessageW(window, WM_PAINT, 0, 0);
+        CHECK(!screen.dc && !spare.dc && !checks && gpu_released() && !viewport);
+        CHECK((HFONT)SendMessageW(logView, WM_GETFONT, 0, 0) == GetStockObject(DEFAULT_GUI_FONT));
+        CHECK(!KillTimer(window, 1));
+        CHECK(bridge.inSession && WaitForSingleObject(bridge.change, 0) == WAIT_TIMEOUT);
+        lastGdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+        CHECK(GetProcessHandleCount(GetCurrentProcess(), &lastHandles));
+        if (i == 3) {
+            gdi = lastGdi;
+            handles = lastHandles;
+        }
+        CHECK(show_ui(SW_SHOWNOACTIVATE));
+        repaint();
+        CHECK(screen.dc && screen.pixels[0] == Side && count >= 7 && !renderFailed);
+        if (page == 2)
+            CHECK(!accelerated || viewport);
+        else
+            CHECK(IsWindowVisible(logView) &&
+                  (HFONT)SendMessageW(logView, WM_GETFONT, 0, 0) == screen.font[3]);
+    }
+    printf("12 tray cycles, GPU=%d, hidden GDI %lu -> %lu, handles %lu -> %lu\n", accelerated, gdi,
+           lastGdi, handles, lastHandles);
+    CHECK(lastGdi <= gdi && lastHandles <= handles);
+    puts("Worker priority ABOVE_NORMAL and device wake gates passed");
+    CloseHandle(bridge.change);
+    bridge.change = NULL;
+    return 0;
+}
 int main(void) {
     HINSTANCE app = GetModuleHandleW(NULL);
     WNDCLASSW wc = {
@@ -31,12 +118,10 @@ int main(void) {
                              WS_POPUP | WS_CLIPCHILDREN, -16000, -16000, 1020, 706, NULL, NULL, app,
                              NULL);
     CHECK(window);
-    logBrush = CreateSolidBrush(RGB(28, 36, 46));
     logView = CreateWindowExW(0, L"EDIT", L"",
                               WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                               0, 0, 0, 0, window, NULL, app, NULL);
-    CHECK(logBrush && logView);
-    ShowWindow(window, SW_SHOWNOACTIVATE);
+    CHECK(logView && show_ui(SW_SHOWNOACTIVATE));
     repaint();
     CHECK(screen.dc && count >= 7);
     page = 1;
@@ -124,11 +209,8 @@ int main(void) {
             baseline = total;
     }
     CHECK(total <= baseline);
+    CHECK(test_tray() == 0);
     CHECK(DestroyWindow(window));
-    release_pages();
-    if (checks)
-        CloseThemeData(checks);
-    DeleteObject(logBrush);
     UnregisterClassW(wc.lpszClassName, app);
     printf("84 navigations, GDI objects %lu -> %lu\n", baseline, total);
     return 0;

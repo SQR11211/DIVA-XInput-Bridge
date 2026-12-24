@@ -2,7 +2,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // White-box transport tests use the actual async reader and target cleanup.
 // Default tests use no real devices. The optional live checks are never run by CTest.
+#include "worker.h"
+#include <hidsdi.h>
+#include <setupapi.h>
+#include <stdlib.h>
+// Only the named pipe impersonates a HID. The optional live checks use the real APIs.
+static HANDLE pipeHid;
+static unsigned probes, online, frequencyQueries;
+static USHORT vendor = 0x057e, product = 0x2009;
+static BOOLEAN test_attributes(HANDLE file, PHIDD_ATTRIBUTES attr) {
+    if (!pipeHid || file != pipeHid)
+        return HidD_GetAttributes(file, attr);
+    if (attr->Size != sizeof *attr || ++probes > online)
+        return FALSE;
+    attr->VendorID = vendor;
+    attr->ProductID = product;
+    return TRUE;
+}
+static BOOL test_frequency(LARGE_INTEGER *value) {
+    frequencyQueries++;
+    return QueryPerformanceFrequency(value);
+}
+// Simulate one interface whose detail buffer cannot be allocated. Never open a device.
+static bool oom;
+static unsigned destroyed;
+static BOOL fake_size(DWORD *size) {
+    if (size)
+        *size = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+    return FALSE;
+}
+#define SetupDiGetClassDevsW(...) (oom ? (HDEVINFO) & oom : SetupDiGetClassDevsW(__VA_ARGS__))
+#define SetupDiEnumDeviceInterfaces(set, dev, guid, i, data)                                       \
+    (oom ? ((i) == 0) : SetupDiEnumDeviceInterfaces(set, dev, guid, i, data))
+#define SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev)                               \
+    (oom ? fake_size(size) : SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev))
+#define SetupDiDestroyDeviceInfoList(set)                                                          \
+    (oom ? (BOOL)++destroyed : SetupDiDestroyDeviceInfoList(set))
+#define malloc(n) (oom ? NULL : malloc(n))
+#define HidD_GetAttributes test_attributes
+#define QueryPerformanceFrequency test_frequency
 #include "worker.c"
+#undef QueryPerformanceFrequency
+#undef HidD_GetAttributes
+#undef malloc
+#undef SetupDiDestroyDeviceInfoList
+#undef SetupDiGetDeviceInterfaceDetailW
+#undef SetupDiEnumDeviceInterfaces
+#undef SetupDiGetClassDevsW
 #include <stdio.h>
 #define REQUIRE(x)                                                                                 \
     do {                                                                                           \
@@ -46,8 +92,18 @@ static void test_transport(int index) {
            done = CreateEventW(NULL, TRUE, FALSE, NULL);
     REQUIRE(done && change);
     uint8_t packet[64] = {0};
-    if (!index)
+    if (!index) {
+        pipeHid = reader;
+        online = 3;
         REQUIRE(transfer(reader, change, done, false, packet) == 0);
+        vendor = 0;
+        REQUIRE(transfer(reader, change, done, false, packet) == -1);
+        vendor = 0x057e;
+        product = 0;
+        REQUIRE(transfer(reader, change, done, false, packet) == -1);
+        product = 0x2009;
+        REQUIRE(probes == 3);
+    }
     HANDLE cancel = CreateThread(NULL, 0, cancel_later, change, 0, NULL);
     REQUIRE(cancel);
     REQUIRE(transfer(reader, change, done, false, packet) == -1);
@@ -58,13 +114,27 @@ static void test_transport(int index) {
     uint8_t data[10][64] = {{0x30, 1, 0, 2, 0, 0, 0, 8, 127, 0, 8, 127},
                             {0x30, 2, 0, 1, 0, 0, 0, 8, 127, 0, 8, 127}};
     DWORD written = 0;
-    REQUIRE(WriteFile(writer, data, sizeof data, &written, NULL) && written == sizeof data);
     testBridge.config = defaults();
     testBridge.change = change;
     testBridge.record = true;
     testBridge.count = 14999;
     Pad p = {
         .added = true, .verified = true, .target_x360_update = update, .target_remove = remove_pad};
+    if (!index) {
+        // An overlay pauses after a real input. Only the next, failed probe removes the pad.
+        REQUIRE(probes == 3);
+        probes = 0;
+        online = 1;
+        REQUIRE(WriteFile(writer, data, 64, &written, NULL) && written == 64);
+        Pad paused = p;
+        pump(&testBridge, reader, done, 1, &paused);
+        REQUIRE(probes == 2 && testBridge.view.status == Paused && testBridge.view.frames == 1);
+        REQUIRE(sends == 3 && removals == 1 &&
+                !memcmp(&testBridge.view.output, &(XUSB_REPORT){0}, sizeof last));
+        pipeHid = NULL;
+        testBridge.count = 14999;
+    }
+    REQUIRE(WriteFile(writer, data, sizeof data, &written, NULL) && written == sizeof data);
     sends = removals = 0;
     fail = (index % 2) != 0;
     pump(&testBridge, reader, done, 1, &p);
@@ -172,6 +242,12 @@ int main(int argc, char **argv) {
     }
     if (argc != 1)
         return 2;
+    bool multiple = true, writable = true;
+    oom = true;
+    REQUIRE(find_hid(&multiple, &writable) == INVALID_HANDLE_VALUE);
+    REQUIRE(!multiple && !writable && destroyed == 1);
+    oom = false;
+    puts("HID enumeration OOM cleanup passed");
     DWORD baseline = 0, after = 0;
     for (int i = 0; i < 32; i++) {
         test_transport(i);
@@ -179,7 +255,9 @@ int main(int argc, char **argv) {
         if (!i)
             baseline = after;
     }
-    REQUIRE(after <= baseline);
+    REQUIRE(after <= baseline && frequencyQueries == 1);
+    printf("HID pause, VID/PID mismatch and detach passed, QPC frequency queries %u\n",
+           frequencyQueries);
     printf("32 cancel/reopen cycles, handles %lu -> %lu\n", baseline, after);
     return 0;
 }

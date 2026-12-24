@@ -15,7 +15,10 @@ static bool disabled, fresh;
 static Color previous;
 #ifdef BRIDGE_GPU_TEST
 Surface *gpu_capture;
-// Read back the actual back buffer before Present discards its contents.
+bool gpu_released(void) {
+    return !device && !context && !chain && !back && !atlas && !bar && !barView;
+}
+// Read back the composed back buffer before Present discards its contents.
 static bool capture_frame(Surface *dst) {
     if (dst->width != width || dst->height != height)
         return false;
@@ -94,8 +97,12 @@ bool gpu_prepare(HWND hwnd, int w, int h, int n) {
     if (width != w || height != h) {
         bool resize = back != NULL;
         release_buffers();
-        if (resize && FAILED(IDXGISwapChain_ResizeBuffers(chain, 1, w, h, DXGI_FORMAT_UNKNOWN, 0)))
-            return fallback();
+        if (resize) {
+            ID3D11DeviceContext_ClearState(context);
+            ID3D11DeviceContext_Flush(context);
+            if (FAILED(IDXGISwapChain_ResizeBuffers(chain, 1, w, h, DXGI_FORMAT_UNKNOWN, 0)))
+                return fallback();
+        }
         if (FAILED(IDXGISwapChain_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&back)))
             return fallback();
         width = w;

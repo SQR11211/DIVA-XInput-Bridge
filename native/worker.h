@@ -38,7 +38,7 @@ typedef struct {
 typedef struct {
     SRWLOCK lock;
     HANDLE change;
-    bool enabled, suspended, exit, record;
+    bool enabled, suspended, exit, record, inSession;
     MappingOptions config;
     Snapshot view;
     int count;

@@ -3,6 +3,7 @@
 #include "gpu.h"
 #include "worker.h"
 #include <commdlg.h>
+#include <dbt.h>
 #include <math.h>
 #include <shellapi.h>
 #include <stdio.h>
@@ -64,7 +65,6 @@ static bool pending, offline;
 static HTHEME checks;
 static HWND logView;
 static int logRevision = -1;
-static HBRUSH logBrush;
 static bool trayOk, login, enabled, recording;
 static wchar_t profile[MAX_PATH], startup[MAX_PATH + 16];
 static Surface screen, spare;
@@ -91,12 +91,15 @@ static int client_height(void) { return viewport ? viewport : screen.height; }
 static RECT dirty;
 static unsigned paints;
 static int page, cachedPage = -1;
+static void reset_log_font(void) {
+    if (logView)
+        SendMessageW(logView, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
+}
 static bool prepare(int width, int height, double zoom, bool japanese) {
     bool resized = screen.width != width || screen.height != height || screen.scale != zoom ||
                    screen.japanese != japanese;
     if (resized) {
-        if (logView)
-            SendMessageW(logView, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), FALSE);
+        reset_log_font();
         free_surface(&spare);
         images[0].valid = images[1].valid = false;
     } else if (page != cachedPage && ((int64_t)width * height <= 4194304)) {
@@ -110,7 +113,13 @@ static bool prepare(int width, int height, double zoom, bool japanese) {
     return resize_surface(&screen, width, height, zoom, japanese);
 }
 static void release_pages(void) {
+    reset_log_font();
     gpu_close();
+    if (checks) {
+        CloseThemeData(checks);
+        checks = NULL;
+    }
+    viewport = 0;
     free_surface(&screen);
     free_surface(&spare);
     free_panel();
@@ -1015,8 +1024,24 @@ static void update(void) {
         }
     }
 }
+static void hide_to_tray(HWND hwnd) {
+    KillTimer(hwnd, 1);
+    motion.moving = dragging = false;
+    popup = -1;
+    hover = pressed = count = maxScroll = 0;
+    if (GetCapture() == hwnd)
+        ReleaseCapture();
+    ShowWindow(hwnd, SW_HIDE);
+    release_pages();
+}
+static bool show_ui(int command) {
+    ShowWindow(window, command);
+    return SetTimer(window, 1, 15, NULL) != 0;
+}
 static void restore(void) {
-    ShowWindow(window, SW_RESTORE);
+    if (!show_ui(SW_RESTORE))
+        OutputDebugStringW(L"UI timer restart failed\n");
+    update();
     SetForegroundWindow(window);
     refresh();
 }
@@ -1033,12 +1058,17 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORSTATIC:
         SetTextColor((HDC)wp, RGB(229, 234, 240));
         SetBkColor((HDC)wp, RGB(28, 36, 46));
-        return (LRESULT)logBrush;
+        SetDCBrushColor((HDC)wp, RGB(28, 36, 46));
+        return (LRESULT)GetStockObject(DC_BRUSH);
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         RECT rc;
         GetClientRect(hwnd, &rc);
         double zoom = GetDpiForWindow(hwnd) / 96.;
@@ -1074,7 +1104,8 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_TIMER:
-        update();
+        if (IsWindowVisible(hwnd))
+            update();
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
@@ -1236,6 +1267,16 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                      SWP_NOZORDER);
         return 0;
     }
+    case WM_DEVICECHANGE:
+        if (wp == DBT_DEVNODES_CHANGED || wp == DBT_DEVICEARRIVAL) {
+            // change cancels pending I/O too. Never disturb an open or paused session.
+            AcquireSRWLockShared(&bridge.lock);
+            if (bridge.change && bridge.enabled && !bridge.suspended && !bridge.exit &&
+                !bridge.inSession && o.Reconnect)
+                SetEvent(bridge.change);
+            ReleaseSRWLockShared(&bridge.lock);
+        }
+        return TRUE;
     case WM_POWERBROADCAST:
         if (wp == PBT_APMSUSPEND || wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
             AcquireSRWLockExclusive(&bridge.lock);
@@ -1268,16 +1309,17 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         popup = -1;
         InvalidateRect(hwnd, NULL, FALSE);
         if (wp == SIZE_MINIMIZED && o.Tray && trayOk)
-            ShowWindow(hwnd, SW_HIDE);
+            hide_to_tray(hwnd);
         return 0;
     case WM_CLOSE:
         if (o.Tray && trayOk && enabled)
-            ShowWindow(hwnd, SW_HIDE);
+            hide_to_tray(hwnd);
         else
             action(Quit);
         return 0;
     case WM_DESTROY:
-        gpu_close();
+        release_pages();
+        logView = NULL;
         PostQuitMessage(0);
         return 0;
     }
@@ -1338,12 +1380,15 @@ static int smoke_test(void) {
         }
     }
     release_pages();
-    if (checks)
-        CloseThemeData(checks);
-    if (logBrush)
-        DeleteObject(logBrush);
-    checks = NULL;
     return renderFailed ? 5 : 0;
+}
+static bool start_worker(void) {
+    thread = CreateThread(NULL, 0, worker, &bridge, 0, NULL);
+    if (!thread)
+        return false;
+    if (!SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL))
+        OutputDebugStringW(L"Could not raise input thread priority\n");
+    return true;
 }
 int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWSTR args,
                     _In_ int show) {
@@ -1423,15 +1468,13 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
                            (work.bottom + work.top - h) / 2, w, h, NULL, NULL, inst, NULL);
     if (!window)
         goto cleanup;
-    logBrush = CreateSolidBrush(RGB(28, 36, 46));
     logView = CreateWindowExW(0, L"EDIT", L"",
                               WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                               0, 0, 0, 0, window, NULL, inst, NULL);
     note(T("未連接", "Disconnected", "未接続"));
-    if (!logBrush || !logView)
+    if (!logView)
         goto cleanup;
-    thread = CreateThread(NULL, 0, worker, &bridge, 0, NULL);
-    if (!thread)
+    if (!start_worker())
         goto cleanup;
     tray = (NOTIFYICONDATAW){.cbSize = sizeof tray,
                              .hWnd = window,
@@ -1441,9 +1484,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
                              .hIcon = wc.hIcon};
     wcscpy(tray.szTip, APP);
     trayOk = Shell_NotifyIconW(NIM_ADD, &tray);
-    if (!trayOk || wcscmp(args, L"--min"))
-        ShowWindow(window, SW_SHOW);
-    if (!SetTimer(window, 1, 15, NULL))
+    if ((!trayOk || wcscmp(args, L"--min")) && !show_ui(SW_SHOW))
         goto cleanup;
     MSG msg;
     int rc;
@@ -1463,15 +1504,11 @@ cleanup:
         WaitForSingleObject(thread, INFINITE);
         CloseHandle(thread);
     }
-    if (bridge.change)
-        CloseHandle(bridge.change);
     if (window && IsWindow(window))
         DestroyWindow(window);
+    if (bridge.change)
+        CloseHandle(bridge.change);
     CloseHandle(mutex);
     release_pages();
-    if (checks)
-        CloseThemeData(checks);
-    if (logBrush)
-        DeleteObject(logBrush);
     return result;
 }
