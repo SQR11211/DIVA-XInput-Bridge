@@ -54,6 +54,8 @@ enum {
 #define APP L"DIVA XInput Bridge"
 #define RUNKEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define TRAY_MSG (WM_APP + 1)
+#define RESTORE_MSG (WM_APP + 2)
+#define WINDOW_CLASS L"DivaBridgeC17"
 
 static Bridge bridge;
 static HANDLE thread;
@@ -65,7 +67,7 @@ static bool pending, offline;
 static HTHEME checks;
 static HWND logView;
 static int logRevision = -1;
-static bool trayOk, login, enabled, recording;
+static bool trayOk, login, enabled, recording, protectProfile;
 static wchar_t profile[MAX_PATH], startup[MAX_PATH + 16];
 static Surface screen, spare;
 typedef struct {
@@ -143,11 +145,16 @@ static int history[140][4], cursor, used, identical;
 static bool historyConnected;
 static wchar_t logRows[250][128];
 static int logCount;
+static unsigned faultsSeen;
+static wchar_t lastFault[100];
+static void note_at(SYSTEMTIME t, const wchar_t *msg) {
+    swprintf(logRows[logCount++ % 250], 128, L"%02d-%02d %02d:%02d:%02d.%03d  %.100ls", t.wMonth,
+             t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, msg);
+}
 static void note(const wchar_t *msg) {
     SYSTEMTIME t;
     GetLocalTime(&t);
-    swprintf(logRows[logCount++ % 250], 128, L"%02d-%02d %02d:%02d:%02d.%03d  %.100ls", t.wMonth,
-             t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, msg);
+    note_at(t, msg);
 }
 static const wchar_t *status(void) {
     const wchar_t *items[] = {T("已停止", "Stopped", "停止中"),
@@ -156,7 +163,9 @@ static const wchar_t *status(void) {
                               T("已連接", "Connected", "接続済み"),
                               T("已連接", "Connected", "接続済み"),
                               T("連線中斷", "Disconnected", "切断"),
-                              T("訊號暫停", "Stream paused", "一時停止")};
+                              T("訊號暫停", "Stream paused", "一時停止"),
+                              T("重試中", "Retrying", "再試行中"),
+                              T("連線失敗", "Connection failed", "接続失敗")};
     return items[view.status];
 }
 
@@ -353,6 +362,21 @@ static const wchar_t *dynamic_text(int i, const Cell *c, Color *fg, wchar_t *buf
                      marks[o.Mode]);
         if (i == 14 && view.hz)
             swprintf(buf, 512, L"%.1f Hz", view.hz);
+        if (i == 15 && protectProfile) {
+            *fg = Gold;
+            return T("settings.ini 無法讀取，已使用預設值並關閉自動啟動轉譯。",
+                     "Cannot read settings.ini. Defaults loaded, automatic translation disabled.",
+                     "settings.ini を読み込めません。初期設定を使用し、自動変換を停止しました。");
+        }
+        if (i == 15 && *lastFault &&
+            (view.status == Monitor || view.status == Failed || view.status == Recovering)) {
+            *fg = Gold;
+            swprintf(buf, 512, L"%ls   /   %ls",
+                     view.status == Monitor ? T("僅監視輸入", "Monitor only", "入力のみ")
+                                            : status(),
+                     lastFault);
+            return buf;
+        }
         if (i == 15 && view.awaiting) {
             *fg = Gold;
             return T("啟動遊戲前請按放一個大鍵，讓 XInput 更新初始軸值。",
@@ -706,8 +730,42 @@ static void configure(bool reconnect) {
         SetEvent(bridge.change);
     ReleaseSRWLockExclusive(&bridge.lock);
 }
+static void read_startup_profile(void) {
+    o = defaults();
+    protectProfile = false;
+    if (GetFileAttributesW(profile) == INVALID_FILE_ATTRIBUTES &&
+        GetLastError() == ERROR_FILE_NOT_FOUND)
+        return;
+    if (load_profile(profile, &o))
+        return;
+    o.Auto = 0;
+    protectProfile = true;
+    note(T("settings.ini 損毀或無法讀取，已套用預設值並關閉 Auto。",
+           "Cannot read settings.ini. Defaults loaded, Auto disabled.",
+           "settings.ini の読み込み失敗。初期設定を使用し Auto を無効にしました。"));
+}
+static bool backup_profile(void) {
+    if (!protectProfile)
+        return true;
+    wchar_t backup[MAX_PATH + 32];
+    FILETIME t;
+    GetSystemTimeAsFileTime(&t);
+    if (swprintf(backup, MAX_PATH + 32, L"%ls.%08lX%08lX.bak", profile, t.dwHighDateTime,
+                 t.dwLowDateTime) < 0 ||
+        !CopyFileW(profile, backup, TRUE))
+        return false;
+    protectProfile = false;
+    note(T("原始設定已備份為 settings.ini.*.bak", "Original saved as settings.ini.*.bak",
+           "元の設定を settings.ini.*.bak に保存しました"));
+    return true;
+}
 static void save(void) {
     configure(false);
+    if (!backup_profile()) {
+        error(T("無法備份原始設定，未覆寫檔案。", "Backup failed. Original settings preserved.",
+                "バックアップ失敗。元の設定を保持しました。"));
+        return;
+    }
     if (!save_profile(profile, &o))
         error(T("設定檔寫入失敗", "Could not save settings", "設定の保存に失敗しました"));
 }
@@ -951,7 +1009,28 @@ static void update(void) {
     AcquireSRWLockShared(&bridge.lock);
     view = bridge.view;
     samples = bridge.count;
+    Fault pendingFaults[FaultCapacity];
+    unsigned n = bridge.faultCount - faultsSeen;
+    if (n > FaultCapacity)
+        n = FaultCapacity;
+    faultsSeen = bridge.faultCount;
+    for (unsigned i = 0; i < n; i++)
+        pendingFaults[i] = bridge.faults[(faultsSeen - n + i) % FaultCapacity];
     ReleaseSRWLockShared(&bridge.lock);
+    for (unsigned i = 0; i < n; i++) {
+        Fault f = pendingFaults[i];
+        const wchar_t *reason = f.operation;
+        if (f.code == ERROR_MOD_NOT_FOUND && !wcscmp(reason, L"ViGEmClient.dll / LoadLibrary"))
+            reason =
+                T("找不到 ViGEmClient.dll 或相依檔案", "ViGEmClient.dll or dependency not found",
+                  "ViGEmClient.dll または依存ファイルがありません");
+        else if (!wcscmp(reason, L"HID handshake / WriteFile"))
+            reason = T("HID 握手失敗", "HID handshake failed", "HID ハンドシェイク失敗");
+        swprintf(lastFault, 100, L"%ls  0x%08lX", reason, f.code);
+        note_at(f.when, lastFault);
+    }
+    if (n)
+        refresh();
     if (view.status != last.status)
         note(status());
     if (!view.input.Connected || learnSession != view.session)
@@ -1039,10 +1118,12 @@ static bool show_ui(int command) {
     return SetTimer(window, 1, 15, NULL) != 0;
 }
 static void restore(void) {
-    if (!show_ui(SW_RESTORE))
+    bool activate = !(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+    if (!show_ui(!activate ? SW_SHOWNOACTIVATE : IsIconic(window) ? SW_RESTORE : SW_SHOW))
         OutputDebugStringW(L"UI timer restart failed\n");
     update();
-    SetForegroundWindow(window);
+    if (activate)
+        SetForegroundWindow(window);
     refresh();
 }
 static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1267,14 +1348,22 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                      SWP_NOZORDER);
         return 0;
     }
+    case RESTORE_MSG:
+        restore();
+        return TRUE;
     case WM_DEVICECHANGE:
         if (wp == DBT_DEVNODES_CHANGED || wp == DBT_DEVICEARRIVAL) {
             // change cancels pending I/O too. Never disturb an open or paused session.
-            AcquireSRWLockShared(&bridge.lock);
+            AcquireSRWLockExclusive(&bridge.lock);
             if (bridge.change && bridge.enabled && !bridge.suspended && !bridge.exit &&
-                !bridge.inSession && o.Reconnect)
-                SetEvent(bridge.change);
-            ReleaseSRWLockShared(&bridge.lock);
+                !bridge.inSession && o.Reconnect) {
+                enum Status state = bridge.view.status;
+                if (state == Searching)
+                    bridge.arrivalDuringScan = true;
+                else if (state == Lost || state == Multiple || state == Stopped)
+                    SetEvent(bridge.change);
+            }
+            ReleaseSRWLockExclusive(&bridge.lock);
         }
         return TRUE;
     case WM_POWERBROADCAST:
@@ -1382,6 +1471,17 @@ static int smoke_test(void) {
     release_pages();
     return renderFailed ? 5 : 0;
 }
+static bool wake_window(HWND existing) {
+    DWORD pid = 0;
+    if (!existing || !GetWindowThreadProcessId(existing, &pid))
+        return false;
+    if (pid != GetCurrentProcessId())
+        AllowSetForegroundWindow(pid);
+    DWORD_PTR reply = 0;
+    return SendMessageTimeoutW(existing, RESTORE_MSG, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500,
+                               &reply) &&
+           reply == TRUE;
+}
 static bool start_worker(void) {
     thread = CreateThread(NULL, 0, worker, &bridge, 0, NULL);
     if (!thread)
@@ -1415,13 +1515,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
         return 0;
     }
     int result = 1;
-    HANDLE mutex = CreateMutexW(NULL, FALSE, L"DivaXInputBridge_SingleInstance");
-    if (!mutex)
-        return 1;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        CloseHandle(mutex);
-        return 1;
-    }
+    HANDLE mutex = NULL;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     wchar_t exe[MAX_PATH];
     DWORD len = GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -1432,16 +1526,28 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
     if (!filename)
         goto cleanup;
     wcscpy(filename + 1, L"settings.ini");
+    mutex = CreateMutexW(NULL, FALSE, L"DivaXInputBridge_SingleInstance");
+    if (!mutex)
+        return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (!wake_window(FindWindowW(WINDOW_CLASS, NULL))) {
+            load_profile(profile, &o);
+            MessageBoxW(NULL,
+                        T("DIVA XInput Bridge 已在執行中，請查看系統匣。",
+                          "DIVA XInput Bridge is already running. Check the system tray.",
+                          "DIVA XInput Bridge は起動中です。通知領域をご確認ください。"),
+                        APP, MB_ICONINFORMATION);
+        }
+        CloseHandle(mutex);
+        return 0;
+    }
     swprintf(startup, MAX_PATH + 16, L"\"%ls\" --min", exe);
     wchar_t current[MAX_PATH + 16];
     DWORD n = sizeof current;
     login = RegGetValueW(HKEY_CURRENT_USER, RUNKEY, APP, RRF_RT_REG_SZ, NULL, current, &n) ==
                 ERROR_SUCCESS &&
             !wcscmp(current, startup);
-    if (GetFileAttributesW(profile) != INVALID_FILE_ATTRIBUTES && !load_profile(profile, &o)) {
-        error(L"Invalid settings.ini. Back up or repair the file before starting.");
-        goto cleanup;
-    }
+    read_startup_profile();
     offline = !wcscmp(args, L"--no-hid") || !wcscmp(args, L"--no-hid --no-vigem");
     enabled = o.Auto && !offline;
     bridge.change = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -1450,7 +1556,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
     configure(false);
     WNDCLASSW wc = {.hInstance = inst,
                     .lpfnWndProc = proc,
-                    .lpszClassName = L"DivaBridgeC17",
+                    .lpszClassName = WINDOW_CLASS,
                     .hCursor = LoadCursorW(NULL, IDC_ARROW),
                     .hIcon = LoadIconW(NULL, IDI_APPLICATION)};
     if (!RegisterClassW(&wc))
@@ -1484,7 +1590,7 @@ int WINAPI wWinMain(_In_ HINSTANCE inst, _In_opt_ HINSTANCE previous, _In_ LPWST
                              .hIcon = wc.hIcon};
     wcscpy(tray.szTip, APP);
     trayOk = Shell_NotifyIconW(NIM_ADD, &tray);
-    if ((!trayOk || wcscmp(args, L"--min")) && !show_ui(SW_SHOW))
+    if ((protectProfile || !trayOk || wcscmp(args, L"--min")) && !show_ui(SW_SHOW))
         goto cleanup;
     MSG msg;
     int rc;
@@ -1508,7 +1614,8 @@ cleanup:
         DestroyWindow(window);
     if (bridge.change)
         CloseHandle(bridge.change);
-    CloseHandle(mutex);
+    if (mutex)
+        CloseHandle(mutex);
     release_pages();
     return result;
 }

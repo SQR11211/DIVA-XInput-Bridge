@@ -7,6 +7,13 @@
 #include <string.h>
 #include <xinput.h>
 
+static void fault(Bridge *b, const wchar_t *operation, DWORD code) {
+    Fault event = {.operation = operation, .code = code};
+    GetLocalTime(&event.when);
+    AcquireSRWLockExclusive(&b->lock);
+    b->faults[b->faultCount++ % FaultCapacity] = event;
+    ReleaseSRWLockExclusive(&b->lock);
+}
 static bool target_hid(HANDLE file) {
     HIDD_ATTRIBUTES attr = {.Size = sizeof attr};
     return HidD_GetAttributes(file, &attr) && attr.VendorID == 0x057e && attr.ProductID == 0x2009;
@@ -21,16 +28,26 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
         return INVALID_HANDLE_VALUE;
     SP_DEVICE_INTERFACE_DATA data = {.cbSize = sizeof(data)};
     wchar_t path[4096] = {0};
-    for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &data); i++) {
+    DWORD failure = ERROR_SUCCESS;
+    for (DWORD i = 0;; i++) {
+        if (!SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &data)) {
+            DWORD code = GetLastError();
+            if (code != ERROR_NO_MORE_ITEMS)
+                failure = code;
+            break;
+        }
         DWORD size = 0;
         SetupDiGetDeviceInterfaceDetailW(set, &data, NULL, 0, &size, NULL);
-        if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W))
+        if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) {
+            failure = GetLastError();
             continue;
+        }
         SP_DEVICE_INTERFACE_DETAIL_DATA_W *d = malloc(size);
         if (!d) {
-            SetupDiDestroyDeviceInfoList(set);
+            failure = ERROR_NOT_ENOUGH_MEMORY;
             *multiple = false;
-            return INVALID_HANDLE_VALUE;
+            *path = 0;
+            break;
         }
         d->cbSize = sizeof(*d);
         if (SetupDiGetDeviceInterfaceDetailW(set, &data, d, size, NULL, NULL)) {
@@ -42,7 +59,9 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
                     if (HidP_GetCaps(p, &c) == HIDP_STATUS_SUCCESS && c.UsagePage == 1 &&
                         c.Usage == 4 && c.InputReportByteLength == 64 &&
                         c.OutputReportByteLength == 64) {
-                        if (*path || wcslen(d->DevicePath) >= 4096)
+                        if (wcslen(d->DevicePath) >= 4096)
+                            failure = ERROR_FILENAME_EXCED_RANGE;
+                        else if (*path)
                             *multiple = true;
                         else
                             wcscpy(path, d->DevicePath);
@@ -51,12 +70,15 @@ static HANDLE find_hid(bool *multiple, bool *writeable) {
                 }
                 CloseHandle(f);
             }
-        }
+        } else
+            failure = GetLastError();
         free(d);
     }
     SetupDiDestroyDeviceInfoList(set);
-    if (!*path || *multiple)
+    if (!*path || *multiple || failure) {
+        SetLastError(failure);
         return INVALID_HANDLE_VALUE;
+    }
     HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 3, NULL, OPEN_EXISTING,
                            FILE_FLAG_OVERLAPPED, NULL);
     *writeable = f != INVALID_HANDLE_VALUE;
@@ -83,12 +105,18 @@ static int transfer(HANDLE file, HANDLE change, HANDLE done, bool write, uint8_t
         CancelIoEx(file, &ov);
         GetOverlappedResult(file, &ov, &n, TRUE);
         // Only an attached controller may pause without ending the session.
-        return rc == WAIT_TIMEOUT && !write && target_hid(file) ? 0 : -1;
+        if (rc == WAIT_TIMEOUT && !write && target_hid(file))
+            return 0;
+        SetLastError(rc != WAIT_TIMEOUT ? ERROR_OPERATION_ABORTED
+                     : write            ? ERROR_TIMEOUT
+                                        : ERROR_DEVICE_NOT_CONNECTED);
+        return -1;
     }
     return GetOverlappedResult(file, &ov, &n, FALSE) ? (int)n : -1;
 }
 
 typedef struct {
+    DWORD code;
     HMODULE dll;
     void *client, *target;
     bool connected, added, verified;
@@ -104,7 +132,8 @@ typedef struct {
 } Pad;
 enum { Success = 0x20000000 };
 static bool send_pad(Pad *p, XUSB_REPORT r) {
-    return p->target_x360_update(p->client, p->target, r) == Success;
+    p->code = (DWORD)p->target_x360_update(p->client, p->target, r);
+    return p->code == Success;
 }
 static void detach(Pad *p) {
     if (p->added) {
@@ -129,16 +158,22 @@ static int slots(void) {
             mask |= 1 << i;
     return mask;
 }
-static bool attach(Pad *p) {
+static bool attach(Pad *p, Bridge *b) {
+    const wchar_t *operation = L"ViGEmClient.dll / LoadLibrary";
     p->dll = LoadLibraryExW(L"ViGEmClient.dll", NULL,
                             LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!p->dll)
+    if (!p->dll) {
+        fault(b, operation, GetLastError());
         return false;
+    }
+    operation = L"ViGEmClient.dll / GetProcAddress";
 #define BIND(name)                                                                                 \
     do {                                                                                           \
         FARPROC fn = GetProcAddress(p->dll, "vigem_" #name);                                       \
-        if (!fn)                                                                                   \
+        if (!fn) {                                                                                 \
+            p->code = GetLastError();                                                              \
             goto fail;                                                                             \
+        }                                                                                          \
         memcpy(&p->name, &fn, sizeof fn);                                                          \
     } while (0)
     BIND(alloc);
@@ -152,13 +187,18 @@ static bool attach(Pad *p) {
     BIND(target_x360_update);
     int before = slots();
     p->client = p->alloc();
-    if (!p->client || p->connect(p->client) != Success)
+    operation = L"ViGEmBus / vigem_connect";
+    p->code = p->client ? (DWORD)p->connect(p->client) : ERROR_NOT_ENOUGH_MEMORY;
+    if (p->code != Success)
         goto fail;
     p->connected = true;
     p->target = p->target_x360_alloc();
-    if (!p->target || p->target_add(p->client, p->target) != Success)
+    operation = L"ViGEmBus / vigem_target_add";
+    p->code = p->target ? (DWORD)p->target_add(p->client, p->target) : ERROR_NOT_ENOUGH_MEMORY;
+    if (p->code != Success)
         goto fail;
     p->added = true;
+    operation = L"ViGEmBus / vigem_target_x360_update";
     if (!send_pad(p, (XUSB_REPORT){0}))
         goto fail;
     // ViGEmBus can cache nonzero initial axes. Wait for xusb22 before flushing.
@@ -183,6 +223,7 @@ static bool attach(Pad *p) {
     }
     return true;
 fail:
+    fault(b, operation, p->code);
     detach(p);
     return false;
 }
@@ -195,47 +236,59 @@ static int64_t timestamp(void) {
     QueryPerformanceCounter(&q);
     return q.QuadPart / f.QuadPart * 1000000 + q.QuadPart % f.QuadPart * 1000000 / f.QuadPart;
 }
-static void publish_idle(Bridge *b, Snapshot v) {
-    AcquireSRWLockExclusive(&b->lock);
-    b->inSession = false;
-    b->view = v;
-    ReleaseSRWLockExclusive(&b->lock);
-}
-static void pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *output);
-static void run_session(Bridge *b, HANDLE f, HANDLE done, bool writable, unsigned generation) {
+static bool pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *output);
+static bool run_session(Bridge *b, HANDLE f, HANDLE done, bool writable, unsigned generation) {
     if (!HidD_SetNumInputBuffers(f, 64))
         OutputDebugStringW(L"HID using default queue size\n");
     if (writable) {
         uint8_t first[64] = {128, 1}, second[64] = {1, [9] = 3, [10] = 0x30};
-        if (transfer(f, b->change, done, true, first) != 64 ||
-            transfer(f, b->change, done, true, second) != 64)
-            return;
+        int n = transfer(f, b->change, done, true, first);
+        if (n == 64)
+            n = transfer(f, b->change, done, true, second);
+        if (n != 64) {
+            DWORD code = n < 0 ? GetLastError() : ERROR_WRITE_FAULT;
+            if (WaitForSingleObject(b->change, 0) == WAIT_TIMEOUT)
+                fault(b, L"HID handshake / WriteFile", code);
+            return false;
+        }
     }
     Pad p = {0};
-    attach(&p);
-    pump(b, f, done, generation, &p);
+    attach(&p, b);
+    return pump(b, f, done, generation, &p);
 }
 // Transfer ownership of the target for the life of this session.
-static void pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *output) {
+static bool pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *output) {
     Pad p = *output;
     *output = (Pad){0};
     Stream stream = {
         .view = {.lastBit = -1, .session = generation, .awaiting = p.added && !p.verified},
         .window = timestamp()};
     Snapshot *v = &stream.view;
+    int64_t since = stream.window;
+    bool stable = false;
     for (;;) {
         uint8_t data[64] = {0};
         int n = transfer(f, b->change, done, false, data);
-        if (n < 0 || n > 64)
+        if (n < 0 || n > 64) {
+            DWORD code = n < 0 ? GetLastError() : ERROR_INVALID_DATA;
+            if (WaitForSingleObject(b->change, 0) == WAIT_TIMEOUT)
+                fault(b, L"HID / ReadFile", code);
             break;
+        }
         int64_t now = timestamp();
         AcquireSRWLockShared(&b->lock);
         MappingOptions o = b->config;
         ReleaseSRWLockShared(&b->lock);
         ReportKind kind = stream_step(&stream, &o, data, n, now);
+        if (kind == Invalid)
+            since = now;
+        else if (kind == Input && now - since >= 10000000)
+            stable = true;
         if (kind != Reply) {
-            if (p.added && !send_pad(&p, v->output))
+            if (p.added && !send_pad(&p, v->output)) {
+                fault(b, L"ViGEmBus / vigem_target_x360_update", p.code);
                 detach(&p);
+            }
             if (!p.added) {
                 v->output = (XUSB_REPORT){0};
                 v->awaiting = false;
@@ -253,47 +306,69 @@ static void pump(Bridge *b, HANDLE f, HANDLE done, unsigned generation, Pad *out
         }
         b->view = *v;
         ReleaseSRWLockExclusive(&b->lock);
-        if (stream.invalid >= 8)
+        if (stream.invalid >= 8) {
+            fault(b, L"HID / 8 invalid reports", ERROR_INVALID_DATA);
             break;
+        }
     }
     detach(&p);
+    return stable;
 }
+static DWORD retry_delay(unsigned failures) { return failures < 3 ? (150u << failures) : INFINITE; }
 DWORD WINAPI worker(void *ctx) {
     Bridge *b = ctx;
-    unsigned generation = 0;
+    unsigned generation = 0, failures = 0;
     HANDLE done = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!done)
         return 1;
     for (;;) {
         AcquireSRWLockExclusive(&b->lock);
+        if (WaitForSingleObject(b->change, 0) == WAIT_OBJECT_0)
+            failures = 0;
         ResetEvent(b->change);
+        b->arrivalDuringScan = false;
         bool quit = b->exit, run = b->enabled && !b->suspended;
+        b->inSession = false;
+        b->view = (Snapshot){.status = run ? Searching : Stopped};
         ReleaseSRWLockExclusive(&b->lock);
         if (quit)
             break;
         if (!run) {
-            publish_idle(b, (Snapshot){0});
             WaitForSingleObject(b->change, INFINITE);
             continue;
         }
-        publish_idle(b, (Snapshot){.status = Searching});
         bool multiple = false, writable = false;
         HANDLE f = find_hid(&multiple, &writable);
-        enum Status next = multiple ? Multiple : Searching;
-        if (f != INVALID_HANDLE_VALUE) {
+        DWORD code = !f                          ? ERROR_INVALID_HANDLE
+                     : f == INVALID_HANDLE_VALUE ? GetLastError()
+                                                 : ERROR_SUCCESS;
+        bool missing = f == INVALID_HANDLE_VALUE && !code;
+        if (code)
+            fault(b, L"HID / SetupDi or CreateFile", code);
+        if (f && f != INVALID_HANDLE_VALUE) {
             // Mark active before the handshake and ViGEm's own device notifications.
             AcquireSRWLockExclusive(&b->lock);
             b->inSession = true;
             ReleaseSRWLockExclusive(&b->lock);
-            next = Lost;
-            run_session(b, f, done, writable, ++generation);
+            if (run_session(b, f, done, writable, ++generation))
+                failures = 0;
             CloseHandle(f);
         }
-        publish_idle(b, (Snapshot){.status = next});
-        AcquireSRWLockShared(&b->lock);
-        bool retry = b->config.Reconnect;
-        ReleaseSRWLockShared(&b->lock);
-        WaitForSingleObject(b->change, retry ? 1000 : INFINITE);
+        AcquireSRWLockExclusive(&b->lock);
+        b->inSession = false;
+        DWORD delay = INFINITE;
+        enum Status next = multiple ? Multiple : Lost;
+        if (missing) {
+            if (b->arrivalDuringScan && b->config.Reconnect)
+                SetEvent(b->change);
+        } else {
+            if (b->config.Reconnect)
+                delay = retry_delay(failures++);
+            next = delay == INFINITE ? Failed : Recovering;
+        }
+        b->view = (Snapshot){.status = next};
+        ReleaseSRWLockExclusive(&b->lock);
+        WaitForSingleObject(b->change, delay);
     }
     CloseHandle(done);
     return 0;

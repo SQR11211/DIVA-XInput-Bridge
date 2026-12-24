@@ -3,7 +3,13 @@
 #pragma once
 #include "core.h"
 #include <windows.h>
-enum Status { Stopped, Searching, Multiple, Monitor, Running, Lost, Paused };
+enum Status { Stopped, Searching, Multiple, Monitor, Running, Lost, Paused, Recovering, Failed };
+typedef struct {
+    SYSTEMTIME when;
+    const wchar_t *operation;
+    DWORD code;
+} Fault;
+enum { FaultCapacity = 16 };
 typedef struct {
     SwitchProState input;
     XUSB_REPORT output;
@@ -38,7 +44,10 @@ typedef struct {
 typedef struct {
     SRWLOCK lock;
     HANDLE change;
-    bool enabled, suspended, exit, record, inSession;
+    bool enabled, suspended, exit, record, inSession, arrivalDuringScan;
+    // Preserve errors while the tray UI sleeps. Messages are static literals.
+    Fault faults[FaultCapacity];
+    unsigned faultCount;
     MappingOptions config;
     Snapshot view;
     int count;

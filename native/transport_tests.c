@@ -24,7 +24,19 @@ static BOOL test_frequency(LARGE_INTEGER *value) {
     return QueryPerformanceFrequency(value);
 }
 // Simulate one interface whose detail buffer cannot be allocated. Never open a device.
-static bool oom;
+static bool oom, emptyScan, missingClient;
+static HMODULE test_load(LPCWSTR name, HANDLE file, DWORD flags) {
+    if (!missingClient)
+        return LoadLibraryExW(name, file, flags);
+    SetLastError(ERROR_MOD_NOT_FOUND);
+    return NULL;
+}
+static BOOL fake_enum(DWORD index) {
+    if (!emptyScan && !index)
+        return TRUE;
+    SetLastError(ERROR_NO_MORE_ITEMS);
+    return FALSE;
+}
 static unsigned destroyed;
 static BOOL fake_size(DWORD *size) {
     if (size)
@@ -33,17 +45,19 @@ static BOOL fake_size(DWORD *size) {
 }
 #define SetupDiGetClassDevsW(...) (oom ? (HDEVINFO) & oom : SetupDiGetClassDevsW(__VA_ARGS__))
 #define SetupDiEnumDeviceInterfaces(set, dev, guid, i, data)                                       \
-    (oom ? ((i) == 0) : SetupDiEnumDeviceInterfaces(set, dev, guid, i, data))
+    (oom ? fake_enum(i) : SetupDiEnumDeviceInterfaces(set, dev, guid, i, data))
 #define SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev)                               \
     (oom ? fake_size(size) : SetupDiGetDeviceInterfaceDetailW(set, data, d, n, size, dev))
 #define SetupDiDestroyDeviceInfoList(set)                                                          \
     (oom ? (BOOL)++destroyed : SetupDiDestroyDeviceInfoList(set))
 #define malloc(n) (oom ? NULL : malloc(n))
+#define LoadLibraryExW test_load
 #define HidD_GetAttributes test_attributes
 #define QueryPerformanceFrequency test_frequency
 #include "worker.c"
 #undef QueryPerformanceFrequency
 #undef HidD_GetAttributes
+#undef LoadLibraryExW
 #undef malloc
 #undef SetupDiDestroyDeviceInfoList
 #undef SetupDiGetDeviceInterfaceDetailW
@@ -138,6 +152,10 @@ static void test_transport(int index) {
     sends = removals = 0;
     fail = (index % 2) != 0;
     pump(&testBridge, reader, done, 1, &p);
+    if (fail) {
+        Fault lastUpdate = testBridge.faults[(testBridge.faultCount - 2) % FaultCapacity];
+        REQUIRE(wcsstr(lastUpdate.operation, L"vigem_target_x360_update") && lastUpdate.code == 0);
+    }
     REQUIRE(testBridge.count == 15000 && testBridge.samples[14999].bytes[3] == 2);
     REQUIRE(testBridge.view.frames == 2 && testBridge.view.bad == 8);
     REQUIRE(!p.added && removals == 1 && sends == (fail ? 2u : 11u));
@@ -161,7 +179,7 @@ static int check_vigem(void) {
         return 2;
     for (int i = 0; i < 3; i++) {
         Pad pad = {0};
-        if (!attach(&pad)) {
+        if (!attach(&pad, &testBridge)) {
             fprintf(stderr, "ViGEm attach failed\n");
             return 3;
         }
@@ -223,6 +241,43 @@ static int check_device(void) {
            result.hz, result.bad, result.corrected, baseline, mask, slots());
     return result.status == Running && !result.bad && (mask & ~baseline) && restored ? 0 : 5;
 }
+static void expect_status(enum Status expected) {
+    for (int i = 0; i < 500; i++) {
+        AcquireSRWLockShared(&testBridge.lock);
+        enum Status actual = testBridge.view.status;
+        ReleaseSRWLockShared(&testBridge.lock);
+        if (actual == expected)
+            return;
+        Sleep(10);
+    }
+    REQUIRE(false);
+}
+static void test_idle(bool missing) {
+    emptyScan = missing;
+    destroyed = 0;
+    Bridge *b = &testBridge;
+    b->exit = false;
+    b->enabled = true;
+    b->config = defaults();
+    b->change = CreateEventW(NULL, TRUE, FALSE, NULL);
+    REQUIRE(b->change);
+    HANDLE t = CreateThread(NULL, 0, worker, b, 0, NULL);
+    REQUIRE(t);
+    expect_status(missing ? Lost : Failed);
+    Sleep(1100); // A one-second poll would have enumerated again by now.
+    AcquireSRWLockExclusive(&b->lock);
+    b->exit = true;
+    SetEvent(b->change);
+    ReleaseSRWLockExclusive(&b->lock);
+    REQUIRE(WaitForSingleObject(t, 2000) == WAIT_OBJECT_0);
+    CloseHandle(t);
+    CloseHandle(b->change);
+    REQUIRE(destroyed == (missing ? 1u : 4u));
+    if (!missing) {
+        REQUIRE(b->faultCount == 4 && b->faults[3].code == ERROR_NOT_ENOUGH_MEMORY);
+    }
+    printf("%s: %u scans, idle until event\n", missing ? "absent" : "retry limit", destroyed);
+}
 int main(int argc, char **argv) {
     if (argc == 2) {
         bool live = !strcmp(argv[1], "--device");
@@ -246,8 +301,19 @@ int main(int argc, char **argv) {
     oom = true;
     REQUIRE(find_hid(&multiple, &writable) == INVALID_HANDLE_VALUE);
     REQUIRE(!multiple && !writable && destroyed == 1);
+    REQUIRE(retry_delay(0) == 150 && retry_delay(1) == 300 && retry_delay(2) == 600 &&
+            retry_delay(3) == INFINITE);
+    test_idle(true);
+    test_idle(false);
     oom = false;
-    puts("HID enumeration OOM cleanup passed");
+    emptyScan = false;
+    missingClient = true;
+    Pad pad = {0};
+    REQUIRE(!attach(&pad, &testBridge) && !pad.dll && !pad.added);
+    Fault event = testBridge.faults[(testBridge.faultCount - 1) % FaultCapacity];
+    REQUIRE(event.code == ERROR_MOD_NOT_FOUND && wcsstr(event.operation, L"ViGEmClient.dll"));
+    missingClient = false;
+    puts("HID enumeration OOM cleanup and missing ViGEmClient diagnostics passed");
     DWORD baseline = 0, after = 0;
     for (int i = 0; i < 32; i++) {
         test_transport(i);

@@ -25,6 +25,33 @@ static bool notified(WPARAM change) {
     SendMessageW(window, WM_DEVICECHANGE, change, 0);
     return WaitForSingleObject(bridge.change, 0) == WAIT_OBJECT_0;
 }
+static int test_startup_profile(void) {
+    wchar_t dir[MAX_PATH], pattern[MAX_PATH + 32], copy[MAX_PATH + 32];
+    DWORD len = GetTempPathW(MAX_PATH, dir);
+    CHECK(len && len < MAX_PATH - 48 && GetTempFileNameW(dir, L"dva", 0, profile));
+    int before = logCount;
+    // GetTempFileName creates an empty file, equivalent to an interrupted write.
+    read_startup_profile();
+    CHECK(protectProfile && !o.Auto && o.Reconnect && logCount == before + 1);
+    CHECK(wcsstr(logRows[before % 250], L"settings.ini"));
+    CHECK(!load_profile(profile, &o));
+    save();
+    CHECK(!protectProfile && load_profile(profile, &o) && !o.Auto);
+    swprintf(pattern, MAX_PATH + 32, L"%ls.*.bak", profile);
+    WIN32_FIND_DATAW info;
+    HANDLE search = FindFirstFileW(pattern, &info);
+    CHECK(search != INVALID_HANDLE_VALUE);
+    FindClose(search);
+    swprintf(copy, MAX_PATH + 32, L"%ls%ls", dir, info.cFileName);
+    CHECK(!info.nFileSizeLow && !info.nFileSizeHigh && DeleteFileW(copy));
+    read_startup_profile();
+    CHECK(!protectProfile && !o.Auto);
+    CHECK(DeleteFileW(profile));
+    read_startup_profile();
+    CHECK(!protectProfile && o.Auto);
+    puts("Invalid profile recovery, backup and fresh startup passed");
+    return 0;
+}
 static int test_tray(void) {
     bridge.change = CreateEventW(NULL, TRUE, FALSE, NULL);
     CHECK(bridge.change);
@@ -41,6 +68,13 @@ static int test_tray(void) {
     bridge.exit = false;
     o.Tray = o.Reconnect = 1;
     enabled = trayOk = bridge.enabled = true;
+    bridge.view.status = Searching;
+    CHECK(!notified(DBT_DEVICEARRIVAL) && bridge.arrivalDuringScan);
+    bridge.view.status = Failed;
+    CHECK(!notified(DBT_DEVICEARRIVAL));
+    bridge.view.status = Recovering;
+    CHECK(!notified(DBT_DEVNODES_CHANGED));
+    bridge.view.status = Lost;
     CHECK(notified(DBT_DEVNODES_CHANGED) && notified(DBT_DEVICEARRIVAL));
     CHECK(!notified(DBT_DEVICEREMOVECOMPLETE));
     bridge.suspended = true;
@@ -90,7 +124,24 @@ static int test_tray(void) {
             gdi = lastGdi;
             handles = lastHandles;
         }
-        CHECK(show_ui(SW_SHOWNOACTIVATE));
+        if (i == 1) {
+            int prior = logCount;
+            bridge.faults[0] =
+                (Fault){.operation = L"ViGEmClient.dll / LoadLibrary", .code = ERROR_MOD_NOT_FOUND};
+            bridge.faults[1] =
+                (Fault){.operation = L"ViGEmBus / vigem_connect", .code = 0xe0000001};
+            bridge.faultCount = 2;
+            bridge.view.status = Monitor;
+            CHECK(wake_window(window) && IsWindowVisible(window));
+            CHECK(wcsstr(logRows[prior % 250], L"ViGEmClient.dll") &&
+                  wcsstr(lastFault, L"0xE0000001"));
+            CHECK(wcsstr(logRows[(prior + 1) % 250], L"vigem_connect"));
+            prior = logCount;
+            update();
+            CHECK(logCount == prior);
+            puts("Duplicate launch restore and buffered diagnostics passed");
+        } else
+            CHECK(show_ui(SW_SHOWNOACTIVATE));
         repaint();
         CHECK(screen.dc && screen.pixels[0] == Side && count >= 7 && !renderFailed);
         if (page == 2)
@@ -113,7 +164,7 @@ int main(void) {
         .lpfnWndProc = proc, .hInstance = app, .lpszClassName = L"DivaNativeWindowTest"};
     CHECK(RegisterClassW(&wc));
     offline = true;
-    o = defaults();
+    CHECK(test_startup_profile() == 0);
     window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"",
                              WS_POPUP | WS_CLIPCHILDREN, -16000, -16000, 1020, 706, NULL, NULL, app,
                              NULL);
