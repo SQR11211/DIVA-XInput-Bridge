@@ -243,6 +243,15 @@ int main(void) {
                 key(VK_HOME);
                 CHECK(!scroll[2]);
             }
+            if (i == 4) {
+                CHECK(hit(d(260), d(490)) == SteamFilter);
+                steamState = SteamBlocked;
+                repaint();
+                CHECK(cache->cells[12].state & 4);
+                steamState = SteamAllowed;
+                repaint();
+                CHECK(!(cache->cells[12].state & 4));
+            }
             if (i == 5) {
                 for (int j = 0; j < 51; j++)
                     note(L"HID");

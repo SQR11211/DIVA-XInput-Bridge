@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SQR11211
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gpu.h"
+#include "steam.h"
 #include "worker.h"
 #include <commdlg.h>
 #include <dbt.h>
@@ -36,6 +37,7 @@ enum {
     Defaults,
     Quit,
     Driver,
+    SteamFilter,
     Engine = 60,
     Trigger,
     Hold,
@@ -68,6 +70,7 @@ static HTHEME checks;
 static HWND logView;
 static int logRevision = -1;
 static bool trayOk, login, enabled, recording, protectProfile;
+static enum SteamState steamState = SteamUnavailable;
 static wchar_t profile[MAX_PATH], startup[MAX_PATH + 16];
 static Surface screen, spare;
 typedef struct {
@@ -339,6 +342,10 @@ static const wchar_t *dynamic_text(int i, const Cell *c, Color *fg, wchar_t *buf
     SwitchProState a = view.input;
     XUSB_REPORT r = view.output;
     bool output = view.status == Running;
+    if (page == 4 && i == 13 && steamState == SteamUnavailable)
+        return T("無法讀取 Steam 設定。請確認已安裝 Steam 並至少啟動過一次。",
+                 "Steam settings unavailable. Install and launch Steam at least once.",
+                 "Steam 設定を読み込めません。Steam を一度起動してください。");
     if (c->kind == UiDropdown || (id >= MapBase && id < LearnBase))
         return option(id, choice(id));
     if (page == 0) {
@@ -506,11 +513,13 @@ static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h, Color
     }
     CellImage *old = &cache->cells[idx];
     int state = (hot ? 1 : 0) | (id && id == focus ? 2 : 0);
-    if (c->kind == UiToggle && id != Login && (id < Flag || id >= Flag + 8)) {
+    if (c->kind == UiToggle && id != Login && id != SteamFilter && (id < Flag || id >= Flag + 8)) {
         renderFailed = true;
         return;
     }
-    if (c->kind == UiToggle && (id == Login ? login : *flags[id - Flag]))
+    if (c->kind == UiToggle && (id == Login         ? login
+                                : id == SteamFilter ? steamState == SteamBlocked
+                                                    : *flags[id - Flag]))
         state |= 4;
     if (!redraw && c->kind == UiScopeSlot && viewport && cache->wave == waveRevision)
         return;
@@ -571,7 +580,7 @@ static void paint_cell(const Cell *c, int idx, int x, int y, int w, int h, Color
             label(&screen, x, y, w, h, v, c->font, DT_CENTER, fg);
         break;
     case UiToggle: {
-        bool on = id == Login ? login : *flags[id - Flag];
+        bool on = (state & 4) != 0;
         if (!checks)
             checks = OpenThemeData(window, L"BUTTON");
         SIZE glyph = {d(13), d(13)};
@@ -826,6 +835,48 @@ static void export_data(bool events) {
     else if (!events)
         pending = false;
 }
+static void toggle_steam(void) {
+    enum SteamState desired = steamState == SteamBlocked ? SteamAllowed : SteamBlocked;
+    const wchar_t *prompt =
+        desired == SteamBlocked
+            ? T("要讓 Steam 忽略所有 NS Pro（057E:2009）手把嗎？\n\n請先完全退出 "
+                "Steam，再按確定。這會修改 Steam 的 config.vdf，重新啟動 Steam 後生效。Xbox 360 "
+                "輸入不受影響。",
+                "Have Steam ignore all NS Pro controllers (057E:2009)?\n\nExit Steam completely "
+                "before clicking OK. This changes Steam's config.vdf for the next launch. Xbox 360 "
+                "input is unaffected.",
+                "Steam で全 NS Pro（057E:2009）を無効にしますか？\n\nSteam を終了してから OK "
+                "を押してください。config.vdf を変更し、次回起動時に反映します。Xbox 360 "
+                "入力は維持されます。")
+            : T("要讓 Steam 恢復接收 NS Pro（057E:2009）嗎？請先完全退出 Steam，再按確定。",
+                "Allow NS Pro (057E:2009) in Steam again? Exit Steam completely before clicking "
+                "OK.",
+                "Steam で NS Pro（057E:2009）を再び有効にしますか？Steam を終了してから OK "
+                "を押してください。");
+    if (MessageBoxW(window, prompt, APP, MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+        return;
+    enum SteamState result;
+    while ((result = steam_filter(desired)) == SteamBusy) {
+        if (MessageBoxW(window,
+                        T("Steam 仍在執行。請從 Steam 選單選擇「退出」，再按重試。",
+                          "Steam is still running. Choose Exit in Steam, then retry.",
+                          "Steam が起動中です。Steam メニューから終了し、再試行してください。"),
+                        APP, MB_RETRYCANCEL | MB_ICONWARNING) != IDRETRY)
+            return;
+    }
+    steamState = steam_filter(SteamQuery);
+    if (result != desired || steamState != desired) {
+        error(T(
+            "無法更新或驗證 Steam 的 config.vdf，請檢查檔案格式與寫入權限。",
+            "Could not update or verify Steam config.vdf. Check its format and permissions.",
+            "Steam の config.vdf の更新または確認に失敗しました。形式と権限を確認してください。"));
+        return;
+    }
+    note(
+        desired == SteamBlocked
+            ? T("Steam 已封鎖 NS Pro", "NS Pro blocked in Steam", "Steam の NS Pro を無効化")
+            : T("Steam 已解除 NS Pro 封鎖", "NS Pro allowed in Steam", "Steam の NS Pro を有効化"));
+}
 static void action(int id) {
     int oldLearn = learning;
     learning = -1;
@@ -850,6 +901,8 @@ static void action(int id) {
     if (id >= 1 && id <= 7) {
         hover = 0;
         page = id - 1;
+        if (page == 4)
+            steamState = steam_filter(SteamQuery);
         return;
     }
     if ((id >= MapBase && id < MapBase + 18) || id == Language ||
@@ -877,6 +930,9 @@ static void action(int id) {
             configure(true);
     } else
         switch (id) {
+        case SteamFilter:
+            toggle_steam();
+            return;
         case Driver:
             ShellExecuteW(window, L"open", L"https://github.com/nefarius/ViGEmBus/releases", NULL,
                           NULL, SW_SHOWNORMAL);
@@ -1128,6 +1184,12 @@ static void restore(void) {
 }
 static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_SETFOCUS:
+        if (page == 4) {
+            steamState = steam_filter(SteamQuery);
+            refresh();
+        }
+        break;
     case WM_THEMECHANGED:
         images[0].valid = images[1].valid = false;
         if (checks) {

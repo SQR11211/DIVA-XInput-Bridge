@@ -27,9 +27,17 @@ python scripts/restore-client.py
 
 ---
 
+## 避免 Steam 重複接收手把輸入
+
+1. 從 Steam 選單完全退出用戶端。只關閉主視窗可能仍會留在系統匣。
+2. 在橋接器的「設定 → 輸出後端」勾選「在 Steam 封鎖 NS Pro 輸入，保留 Xbox 360」，確認後重新啟動 Steam。
+3. 檢查 Steam 控制器頁面。若想恢復實體手把輸入，完全退出 Steam，取消勾選後再啟動 Steam。
+
+開關讀寫 Steam 安裝目錄下的 `config/config.vdf`，僅調整 [Steam 社群說明的 controller_blacklist](https://steamcommunity.com/discussions/forum/0/601910081412480705/) 中的 `057e/2009`。Steam 執行時不寫入。此設定影響該安裝下所有使用相同 VID/PID 的控制器，關閉橋接器後仍有效，不隨橋接器設定檔匯出。橋接器仍能讀取 HID，不需額外驅動。直接讀取 Windows HID 的遊戲仍可能收到實體輸入。Steam 更新可能改變對此設定的支援。
+
 ## 原生版測試
 
-`./scripts/check-native.ps1` 在 x64 MSVC Developer PowerShell 執行靜態分析、AddressSanitizer 建置與五組 CTest。預設測試使用本機管線模擬非同步輸入，並在螢幕外建立測試視窗。有硬體加速且頁面可捲動時，`out/cpu/window_tests.exe` 會讀回按鍵配置與滑桿頁的 GPU 畫面，和 C 軟體繪製結果逐像素比對。測試不開啟實體手把，不建立虛擬手把。測試涵蓋系統匣還原、GDI 物件和程序控制代碼計數、裝置通知、HID 逾時與配置失敗。管線測試用模擬的裝置屬性區分暫停與拔線，實體手把仍需另行驗收。
+`./scripts/check-native.ps1` 在 x64 MSVC Developer PowerShell 執行靜態分析、AddressSanitizer 建置與六組 CTest。Steam 開關的寫入測試只使用暫存檔。預設測試使用本機管線模擬非同步輸入，並在螢幕外建立測試視窗。有硬體加速且頁面可捲動時，`out/cpu/window_tests.exe` 會讀回按鍵配置與滑桿頁的 GPU 畫面，和 C 軟體繪製結果逐像素比對。測試不開啟實體手把，不建立虛擬手把。測試涵蓋系統匣還原、GDI 物件和程序控制代碼計數、裝置通知、HID 逾時與配置失敗。管線測試用模擬的裝置屬性區分暫停與拔線，實體手把仍需另行驗收。
 
 下列兩項為獨立的實機檢查。先退出橋接器，使用已驗證的 DLL，並關閉會接收虛擬手把輸入的遊戲。
 

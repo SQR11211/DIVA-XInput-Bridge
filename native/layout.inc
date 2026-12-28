@@ -29,7 +29,7 @@ static const Cell cellsOverview[]={
 {UiLabel,0,0xe5eaf0,0x000000,0,{L"Stock   /   —",L"Stock   /   —",L"Stock   /   —"}},
 {UiLabel,0,0xa7b5c5,0x000000,0,{L"HID 回報率",L"HID report rate",L"HID レポートレート"}},
 {UiLabel,0,0xe5eaf0,0x000000,0,{L"—",L"—",L"—"}},
-{UiLabel,0,0xa7b5c5,0x000000,0,{L"若遊戲重複輸入，請停用該遊戲的 Steam Input。",L"For duplicate inputs, disable Steam Input for this game.",L"入力が重複する場合は、このゲームの Steam Input を無効にしてください。"}},
+{UiLabel,0,0xa7b5c5,0x000000,0,{L"若 Steam 收到雙重輸入，可在「設定」封鎖 NS Pro。",L"For duplicate input, block NS Pro in Steam under Settings.",L"二重入力時は「設定」で Steam の NS Pro 入力を無効にできます。"}},
 };
 static const Band bandsMapping[]={
 {14,48,0x171d25,0,1,{0}},
@@ -282,9 +282,11 @@ static const Band bandsSettings[]={
 {347,36,0x171d25,8,1,{0}},
 {384,40,0x252f3c,9,2,{40}},
 {425,44,0x252f3c,11,1,{0}},
-{470,48,0x171d25,12,3,{33,33,33}},
-{519,38,0x171d25,15,1,{0}},
-{558,48,0x171d25,16,1,{100}},
+{470,44,0x252f3c,12,1,{0}},
+{515,36,0x171d25,13,1,{0}},
+{552,48,0x171d25,14,3,{33,33,33}},
+{601,38,0x171d25,17,1,{0}},
+{640,48,0x171d25,18,1,{100}},
 };
 static const Cell cellsSettings[]={
 {UiLabel,2,0xe5eaf0,0x000000,0,{L"設定",L"Settings",L"設定"}},
@@ -299,6 +301,8 @@ static const Cell cellsSettings[]={
 {UiLabel,0,0xa7b5c5,0x000000,0,{L"虛擬手把",L"Virtual gamepad",L"仮想ゲームパッド"}},
 {UiLabel,0,0xe5eaf0,0x000000,0,{L"ViGEmBus   /   Xbox 360",L"ViGEmBus   /   Xbox 360",L"ViGEmBus   /   Xbox 360"}},
 {UiToggle,0,0xe5eaf0,0x252f3c,Flag+4,{L"啟用 LT / RT 數位扳機",L"Enable digital LT / RT",L"LT / RT をデジタル入力として使う"}},
+{UiToggle,0,0xe5eaf0,0x252f3c,SteamFilter,{L"在 Steam 封鎖 NS Pro 輸入，保留 Xbox 360",L"Block NS Pro in Steam and keep Xbox 360 input",L"Steam で NS Pro を無効にし、Xbox 360 入力を残す"}},
+{UiLabel,0,0xa7b5c5,0x000000,0,{L"變更前請完全退出 Steam。影響所有 057E:2009 手把，關閉橋接器後仍有效。",L"Exit Steam first. Applies to all 057E:2009 pads even after Bridge exits.",L"変更前に Steam を終了してください。全 057E:2009 が対象で、終了後も有効です。"}},
 {UiButton,1,0xe5eaf0,0x364c62,Reconnect,{L"重新連接",L"Reconnect",L"再接続"}},
 {UiButton,1,0xe5eaf0,0x364c62,Driver,{L"驅動下載頁",L"Driver releases",L"ドライバー入手"}},
 {UiButton,1,0xe5eaf0,0x364c62,ExportLog,{L"匯出日誌",L"Export log",L"ログを書き出す"}},
@@ -367,7 +371,7 @@ static const Page pages[]={
 {1061,23,bandsMapping,cellsMapping},
 {1998,32,bandsSlider,cellsSlider},
 {897,12,bandsTest,cellsTest},
-{627,13,bandsSettings,cellsSettings},
+{706,15,bandsSettings,cellsSettings},
 {693,10,bandsDiagnostics,cellsDiagnostics},
 {541,11,bandsAbout,cellsAbout}
 };
