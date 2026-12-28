@@ -1,60 +1,10 @@
-# DIVA XInput Bridge · C17 開發版
-
-這個分支從 v1.2.0 移植到 Windows x64 原生 C17。新版的程式碼在 [native](native/)，以 CMake 建置。下方舊版下載、WinForms 截圖和打包指令仍指向 C# 版本。
-
-![C17 離線總覽，1020 × 706](docs/screenshots/native-overview.png)
-
-## 建置與驗證
-
-在 Visual Studio x64 Developer PowerShell 中執行下列指令。需要 MSVC、Windows SDK、CMake 3.21 以上與 Ninja。第一行只用於下載及驗證輸出端 DLL，離線建置與測試可略過。
-
-~~~powershell
-python scripts/restore-client.py
-./scripts/build-native.ps1
-./out/cpu/XInputBridge.exe --no-hid
-~~~
-
-- 建置腳本執行 CTest。產物位於 `out/cpu`。一般使用時請退出舊版並直接開啟 `XInputBridge.exe`。兩版共用單例鎖。
-- `--no-hid` 可檢視介面，停用實體裝置及虛擬輸出。實際輸出需要 ViGEmBus 和同目錄的 x64 ViGEmClient.dll。舊版 Format=1 設定可從「按鍵配置」匯入。
-- 介面沿用 v1.2.0 的三語版面，以 C 自製控制項和波形。Win32 提供視窗、字型、勾選圖示及原生日誌欄。執行時不需要 .NET、Direct2D 或 DirectWrite。
-- 需要捲動時，Direct3D 11 硬體裝置保留整頁貼圖，分別合成固定側欄、可視內容和捲軸。文字與控制項由 CPU 繪製，內容有變化才上傳更新區域。無須捲動、開啟下拉選單或顯示診斷頁時採用 GDI。單一頁面貼圖上限為 64 MiB，超出限制、無硬體加速或裝置失效時自動改用軟體繪製。
-- 重複啟動會還原現有視窗。若舊版本不支援還原訊息，會依據設定語言顯示執行中提示。
-- 若 settings.ini 損毀或無法讀取，程式會顯示主視窗、套用預設值並關閉 Auto。第一次儲存變更前會先複製原檔為 `settings.ini.<時間戳記>.bak`。備份失敗時保留原檔。
-- 啟用自動重連時，找不到手把會等候裝置通知，停止定時輪詢。連線錯誤會依序等待 150、300、600 毫秒再試，三次重試都失敗後可按「重新連接」。ViGEm 無法掛載時仍可監視輸入，總覽與診斷紀錄顯示錯誤原因和代碼。
-- 縮至系統匣時會停止畫面計時器，釋放頁面、字型、控制器圖層與 D3D11 資源。背景仍處理輸入與已啟動的擷取，還原時重新讀取最新狀態，還原後可在診斷紀錄查看隱藏期間最近 16 筆裝置錯誤。
-- 初步比對使用 81,196 幀有效實錄與預設配置，三種模式的 12 位元組手把輸出均與舊版相符。原始擷取未隨附。ViGEmBus 已通過三次建立、XInput 回中讀取與移除測試。實體手把、熱拔插、睡眠恢復及長時間遊戲仍待驗收。
-- 版面以 v1.2.0 為準。波形和文字邊緣可能有像素差異。診斷紀錄隨時間改變，「關於」頁標明 C17 執行環境。
-
----
-
-## 避免 Steam 重複接收手把輸入
-
-1. 從 Steam 選單完全退出用戶端。只關閉主視窗可能仍會留在系統匣。
-2. 在橋接器的「設定 → 輸出後端」勾選「在 Steam 封鎖 NS Pro 輸入，保留 Xbox 360」，確認後重新啟動 Steam。
-3. 檢查 Steam 控制器頁面。若想恢復實體手把輸入，完全退出 Steam，取消勾選後再啟動 Steam。
-
-開關讀寫 Steam 安裝目錄下的 `config/config.vdf`，僅調整 [Steam 社群說明的 controller_blacklist](https://steamcommunity.com/discussions/forum/0/601910081412480705/) 中的 `057e/2009`。Steam 執行時不寫入。此設定影響該安裝下所有使用相同 VID/PID 的控制器，關閉橋接器後仍有效，不隨橋接器設定檔匯出。橋接器仍能讀取 HID，不需額外驅動。直接讀取 Windows HID 的遊戲仍可能收到實體輸入。Steam 更新可能改變對此設定的支援。
-
-## 原生版測試
-
-`./scripts/check-native.ps1` 在 x64 MSVC Developer PowerShell 執行靜態分析、AddressSanitizer 建置與六組 CTest。Steam 開關的寫入測試只使用暫存檔。預設測試使用本機管線模擬非同步輸入，並在螢幕外建立測試視窗。有硬體加速且頁面可捲動時，`out/cpu/window_tests.exe` 會讀回按鍵配置與滑桿頁的 GPU 畫面，和 C 軟體繪製結果逐像素比對。測試不開啟實體手把，不建立虛擬手把。測試涵蓋系統匣還原、GDI 物件和程序控制代碼計數、裝置通知、HID 逾時與配置失敗。管線測試用模擬的裝置屬性區分暫停與拔線，實體手把仍需另行驗收。
-
-下列兩項為獨立的實機檢查。先退出橋接器，使用已驗證的 DLL，並關閉會接收虛擬手把輸入的遊戲。
-
-| 指令 | 檢查內容 |
-| --- | --- |
-| `./out/cpu/transport_tests.exe --vigem` | 建立三次虛擬手把，每次核對新增的 XInput 插槽、回中狀態及移除結果。 |
-| `./out/cpu/transport_tests.exe --device` | 連接一台 PG-SW056，以預設設定執行完整轉譯流程，檢查回報率、錯誤數、XInput 掛載和退出清理。 |
-
-## 以下為原版 v1.2.0 說明
-
 <div align="center">
 
 # DIVA XInput Bridge
 
 **iPega PG-SW056 → Xbox 360 (XInput)**
 
-**v1.2.0** · [Windows x64 Portable](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/download/v1.2.0/DIVA-XInput-Bridge-v1.2.0-win-x64.zip) · [Source code (zip)](https://github.com/SQR11211/DIVA-XInput-Bridge/archive/refs/tags/v1.2.0.zip) · [SHA-256](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0) · [GPL-3.0-or-later](LICENSE) · [Changelog](CHANGELOG.md)
+**v2.0.0** · [Windows x64 Portable](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/download/v2.0.0/DIVA-XInput-Bridge-v2.0.0-win-x64.zip) · [Source code (zip)](https://github.com/SQR11211/DIVA-XInput-Bridge/archive/refs/tags/v2.0.0.zip) · [SHA-256](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/download/v2.0.0/DIVA-XInput-Bridge-v2.0.0-win-x64.zip.sha256) · [GPL-3.0-or-later](LICENSE) · [Changelog](CHANGELOG.md)
 
 <br>
 
@@ -66,7 +16,7 @@ python scripts/restore-client.py
 
 <br>
 
-<img src="docs/screenshots/overview.png" alt="DIVA XInput Bridge 總覽介面" width="820">
+<img src="docs/screenshots/native-overview.png" alt="DIVA XInput Bridge 總覽介面" width="820">
 
 </div>
 
@@ -76,28 +26,28 @@ python scripts/restore-client.py
 
 ## 繁體中文
 
-v1.2.0 提供繁體中文、英文及日文介面，保留原廠滑條行為，不修改韌體。
+**v2.0.0 已從 C# 遷移至原生 C17。輸入延遲可能與舊版略有差異，升級後請依手感重新校準遊戲內的判定時間。**
 
 > [!NOTE]
 > 請先從系統匣退出舊版，再解壓到新資料夾。若要沿用自訂配置，可複製既有 settings.ini。先備份設定，不要同時執行多個版本。
 
-### 介面預覽
-
-| 總覽 | 觸控滑條（Enhanced NORMAL 即時波形） |
-| :---: | :---: |
-| <img src="docs/screenshots/overview.png" alt="總覽" width="440"> | <img src="docs/screenshots/slider.png" alt="觸控滑條" width="440"> |
-| **按鍵配置** | **輸入測試** |
-| <img src="docs/screenshots/mapping.png" alt="按鍵配置" width="440"> | <img src="docs/screenshots/test.png" alt="輸入測試" width="440"> |
-
 ### 安裝與使用
 
-下載 `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` 及其 `.sha256`。在下載目錄執行 PowerShell 命令 `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256`，比對校驗檔第一欄。若不相符，請勿執行。
+下載 `DIVA-XInput-Bridge-v2.0.0-win-x64.zip` 及其 `.sha256`。在下載目錄執行 PowerShell 命令 `Get-FileHash .\DIVA-XInput-Bridge-v2.0.0-win-x64.zip -Algorithm SHA256`，比對校驗檔第一欄。若不相符，請勿執行。
 
-1. 使用 Windows x64 與 .NET Framework 4.8。解壓完整 ZIP 至可寫入資料夾，保留 XInputBridge.exe 和 ViGEmClient.dll 在同一目錄。不要從壓縮檔內執行。
+1. 使用 Windows x64，無需 .NET。解壓完整 ZIP 至可寫入資料夾，保留 XInputBridge.exe 和 ViGEmClient.dll 在同一目錄。不要從壓縮檔內執行。
 2. 輸出需要 [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases)。若已安裝且運作正常，不需重裝。上游已封存，驅動由使用者另行安裝。驅動或 DLL 失效時可繼續監視實體輸入，修復後到「設定」按「重新連接」。
 3. 以資料線直連一台控制器，插線時不要按 HOME，自檢期間不要碰滑條。只接受 057E:2009、Usage 01/04、輸入輸出各 64 bytes。共用此識別碼的其他裝置可能無法區分。不要同時連接兩台同型裝置。
 4. 開啟 XInputBridge.exe，在「總覽」確認 USB 與 Xbox 360 均已連線，再到「輸入測試」檢查主要四鍵、方向、扳機、類比軸與放開回中，再開遊戲。XInput 插槽由 Windows 決定。
-5. 若重複輸入，停用該遊戲的 Steam Input，關閉其他轉譯工具並確認遊戲只接收虛擬手把。本程式不隱藏實體 HID，也不更動系統裝置篩選。若發生卡鍵，按「停止轉譯」並查看「診斷」。
+5. 若遇到重複輸入，請參考下方 Steam 開關說明。若發生卡鍵，按「停止轉譯」並查看「診斷」。
+
+### 避免 Steam 重複接收手把輸入
+
+1. 從 Steam 選單完全退出用戶端。只關閉主視窗可能仍會留在系統匣。
+2. 在橋接器的「設定 → 輸出後端」勾選「在 Steam 封鎖 NS Pro 輸入，保留 Xbox 360」，確認後重新啟動 Steam。
+3. 檢查 Steam 控制器頁面。若想恢復實體手把輸入，完全退出 Steam，取消勾選後再啟動 Steam。
+
+開關讀寫 Steam 安裝目錄下的 `config/config.vdf`，僅調整 [Steam 社群說明的 controller_blacklist](https://steamcommunity.com/discussions/forum/0/601910081412480705/) 中的 `057e/2009`。Steam 執行時不寫入。此設定影響該安裝下所有使用相同 VID/PID 的控制器，關閉橋接器後仍有效，不隨橋接器設定檔匯出。橋接器仍能讀取 HID，不需額外驅動。直接讀取 Windows HID 的遊戲仍可能收到實體輸入。Steam 更新可能改變對此設定的支援。
 
 ### 配置與測試
 
@@ -130,16 +80,34 @@ v1.2.0 提供繁體中文、英文及日文介面，保留原廠滑條行為，�
 
 ### 建置與驗證
 
-使用 Visual Studio Build Tools，需 MSBuild、Roslyn C# 7.3 以上及 Windows .NET Framework 4.8。執行 `scripts/build.ps1` 產出 out 下的 x64 應用與離線測試，編譯器使用 deterministic 模式。相同工具鏈、參考組件與輸入檔案才能比較成品雜湊。
-
-以下命令適用於目前分支。若使用 v1.0.0 標籤的 ZIP，請依壓縮檔內的 README 建置。逐鍵驗收可於建置後執行 `out\Tests.exe --verify`。使用與第三方聲明 SHA-256 相符的原生 DLL。編譯不需 DLL。可用 Python 3 執行 scripts/restore-client.py，從鎖定的 NuGet 套件取出符合 SHA-256 的 DLL 至 out 目錄。CI 核對 DLL、比較兩次 Portable 打包結果並上傳 Portable ZIP 及其校驗檔。打包腳本重新建置及測試，依白名單建立固定時間戳 ZIP 與 SHA-256。
+在 Visual Studio x64 Developer PowerShell 中執行下列指令。需要 PowerShell 7、MSVC、Windows SDK、CMake 3.21 以上與 Ninja。第一行只用於下載及驗證輸出端 DLL，離線建置與測試可略過。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 python scripts/restore-client.py
-.\out\Tests.exe --ui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
+./scripts/build-native.ps1
+./out/cpu/XInputBridge.exe --no-hid
 ~~~
+
+- 建置腳本執行 CTest。產物位於 `out/cpu`。一般使用時請退出舊版並直接開啟 `XInputBridge.exe`。兩版共用單例鎖。
+- 介面沿用 v1.2.0 的三語版面，以 C 自製控制項和波形。Win32 提供視窗、字型、勾選圖示及原生日誌欄。執行時不需要 .NET、Direct2D 或 DirectWrite。
+- 需要捲動時，Direct3D 11 硬體裝置保留整頁貼圖，分別合成固定側欄、可視內容和捲軸。文字與控制項由 CPU 繪製，內容有變化才上傳更新區域。無須捲動、開啟下拉選單或顯示診斷頁時採用 GDI。單一頁面貼圖上限為 64 MiB，超出限制、無硬體加速或裝置失效時自動改用軟體繪製。
+- 重複啟動會還原現有視窗。若舊版本不支援還原訊息，會依據設定語言顯示執行中提示。
+- 若 settings.ini 損毀或無法讀取，程式會顯示主視窗、套用預設值並關閉 Auto。第一次儲存變更前會先複製原檔為 `settings.ini.<時間戳記>.bak`。備份失敗時保留原檔。
+- 啟用自動重連時，找不到手把會等候裝置通知，停止定時輪詢。連線錯誤會依序等待 150、300、600 毫秒再試，三次重試都失敗後可按「重新連接」。ViGEm 無法掛載時仍可監視輸入，總覽與診斷紀錄顯示錯誤原因和代碼。
+- 縮至系統匣時會停止畫面計時器，釋放頁面、字型、控制器圖層與 D3D11 資源。背景仍處理輸入與已啟動的擷取，還原時重新讀取最新狀態，還原後可在診斷紀錄查看隱藏期間最近 16 筆裝置錯誤。
+- 程式碼位於 [native](native/)。[v1.2.0](https://github.com/SQR11211/DIVA-XInput-Bridge/tree/v1.2.0) 的 C# 原始碼保留供對照。
+- 執行 `./scripts/package.ps1` 建立 Windows x64 ZIP 與 SHA-256 校驗檔。請先執行 `python scripts/restore-client.py` 取得已核對雜湊的 ViGEmClient.dll。
+
+### 原生版測試
+
+`./scripts/check-native.ps1` 在 x64 MSVC Developer PowerShell 執行靜態分析、AddressSanitizer 建置與六組 CTest。Steam 開關的寫入測試只使用暫存檔。預設測試使用本機管線模擬非同步輸入，並在螢幕外建立測試視窗。有硬體加速且頁面可捲動時，`out/cpu/window_tests.exe` 會讀回按鍵配置與滑桿頁的 GPU 畫面，和 C 軟體繪製結果逐像素比對。測試不開啟實體手把，不建立虛擬手把。測試涵蓋系統匣還原、GDI 物件和程序控制代碼計數、裝置通知、HID 逾時與配置失敗。管線測試用模擬的裝置屬性區分暫停與拔線，實體手把仍需另行驗收。
+
+下列兩項為獨立的實機檢查。先退出橋接器，使用已驗證的 DLL，並關閉會接收虛擬手把輸入的遊戲。
+
+| 指令 | 檢查內容 |
+| --- | --- |
+| `./out/cpu/transport_tests.exe --vigem` | 建立三次虛擬手把，每次核對新增的 XInput 插槽、回中狀態及移除結果。 |
+| `./out/cpu/transport_tests.exe --device` | 連接一台 PG-SW056，以預設設定執行完整轉譯流程，檢查回報率、錯誤數、XInput 掛載和退出清理。 |
 
 GitHub 預設的 **Source code (zip)** 內含專案原始碼、測試與建置腳本。[ViGEmClient 原生原始碼及建置檔](https://github.com/nefarius/ViGEmClient/archive/7e471cbfeaef6d06d01b66c33b6811e071e62866.zip) 可另行下載。專案打包使用 SHA-256 鎖定的原生 DLL。若自行編譯原生元件，可使用 Visual Studio 2019、Windows SDK 和上游 ViGEmClient.sln 的 Release_DLL / x64 設定，版本標記步驟見上游 appveyor.yml。自行編譯的 DLL 可與自建主程式放在同一目錄測試，不會符合正式打包的二進位雜湊。
 
@@ -161,20 +129,20 @@ Copyright (c) 2026 SQR11211.
 
 ## 日本語
 
-v1.2.0 は日本語・繁体字中国語・英語に対応し、純正スライダーの動作を維持しつつ、ファームウェアを変更せずに動作します。
+**v2.0.0 は C# からネイティブ C17 に移行しました。入力遅延がわずかに変わる場合があります。更新後はゲーム内の判定タイミングを再調整してください。**
 
 > [!NOTE]
 > 旧版が動作中なら通知領域から終了し、新しいフォルダーに展開してください。設定を引き継ぐ場合はバックアップした `settings.ini` をコピーしてください。複数バージョンを同時に実行しないでください。
 
 ### 導入と起動
 
-[リリース](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0) から `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` と `.sha256` をダウンロードし、PowerShell で `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256` を実行して照合します。
+[リリース](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v2.0.0) から `DIVA-XInput-Bridge-v2.0.0-win-x64.zip` と `.sha256` をダウンロードし、PowerShell で `Get-FileHash .\DIVA-XInput-Bridge-v2.0.0-win-x64.zip -Algorithm SHA256` を実行して照合します。
 
-1. Windows x64 と .NET Framework 4.8 が必要です。ZIP 全体を書き込み可能なフォルダーへ展開し、`XInputBridge.exe` と `ViGEmClient.dll` を同じ場所に置きます。
+1. Windows x64 用です。.NET は不要です。ZIP 全体を書き込み可能なフォルダーへ展開し、`XInputBridge.exe` と `ViGEmClient.dll` を同じ場所に置きます。
 2. 出力には [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) が必要です（別途インストール。正常動作中なら再導入不要、開発元はサポート終了済み）。
 3. コントローラーを 1 台だけ USB データケーブルで直接接続します。接続時は HOME を押さず、セルフチェックが終わるまでスライダーに触れないでください。057E:2009、Usage 01/04、入力・出力レポート各 64 bytes のデバイスのみを受け付けます。同じ識別 ID を使用する他のデバイスとは区別できない場合があります。同型のデバイスを 2 台同時に接続しないでください。
 4. `XInputBridge.exe` を起動し、「概要」で USB と Xbox 360 が接続済みか確認し、「入力テスト」で各ボタンと軸を確認してからゲームを起動します。
-5. 入力が重複する場合は、該当ゲームの Steam Input を無効にし、他の変換ツールを終了して、ゲームが仮想コントローラーからの入力のみを受け取っていることを確認してください。本プログラムは物理 HID デバイスを隠さず、システムのデバイスフィルタリングも変更しません。入力が押されたままになる場合は、「変換を停止」をクリックし、「診断」を確認してください。
+5. 二重入力が発生する場合は Steam を完全に終了し、「設定 → 出力設定」で NS Pro の入力を無効にして Steam を再起動してください。全 057E:2009 が対象です。アプリ終了後も有効です。元に戻すには Steam を終了してチェックを外してください。
 
 ### 操作とテスト
 
@@ -207,16 +175,7 @@ v1.2.0 は日本語・繁体字中国語・英語に対応し、純正スライ�
 
 ### ビルドと検証
 
-以下は現行ブランチ用です。v1.0.0 の ZIP では同梱の README に従ってください。ボタンの確認には `out\Tests.exe --verify` を使用できます。Windows PowerShell、Visual Studio Build Tools（MSBuild、Roslyn C# 7.3 以上）、.NET Framework 4.8、Python 3 を使用します。
-
-~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
-python scripts/restore-client.py
-.\out\Tests.exe --ui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
-~~~
-
-USB 機器を使ったテストはゲームと変換ソフトを終了してから行ってください。診断データと設定ファイルは公開しないでください。
+PowerShell 7、Visual Studio C++ Build Tools（x64）、Windows SDK、CMake 3.21 以降、Ninja、Python 3 を用意し、`python scripts/restore-client.py`、`./scripts/package.ps1` の順に実行してください。
 
 ### ライセンスとソース
 
@@ -232,20 +191,20 @@ Copyright (c) 2026 SQR11211.
 
 ## English
 
-v1.2.0 supports English, Traditional Chinese and Japanese, retains factory slider behavior in Stock mode, and leaves controller firmware untouched.
+**v2.0.0 moves the bridge from C# to native C17. Input latency may differ slightly. Recalibrate the timing offset in your game after upgrading.**
 
 > [!NOTE]
 > Exit any older instance from the system tray before extracting to a new folder. To migrate settings, back up and copy `settings.ini`. Do not run multiple versions at the same time.
 
 ### Install and play
 
-Download `DIVA-XInput-Bridge-v1.2.0-win-x64.zip` and its `.sha256` file from the [release](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v1.2.0), then run `Get-FileHash .\DIVA-XInput-Bridge-v1.2.0-win-x64.zip -Algorithm SHA256` in PowerShell and compare the first field.
+Download `DIVA-XInput-Bridge-v2.0.0-win-x64.zip` and its `.sha256` file from the [release](https://github.com/SQR11211/DIVA-XInput-Bridge/releases/tag/v2.0.0), then run `Get-FileHash .\DIVA-XInput-Bridge-v2.0.0-win-x64.zip -Algorithm SHA256` in PowerShell and compare the first field.
 
-1. Requires Windows x64 and .NET Framework 4.8. Extract the entire ZIP to a writable folder and keep `XInputBridge.exe` and `ViGEmClient.dll` together.
+1. Requires Windows x64. No .NET runtime is needed. Extract the entire ZIP to a writable folder and keep `XInputBridge.exe` and `ViGEmClient.dll` together.
 2. Output requires [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) (installed separately; keep an existing working installation; upstream is archived).
 3. Connect one controller directly using a USB data cable. Do not press HOME when connecting it, and do not touch the slider during the self-check. Only devices with VID/PID 057E:2009, Usage 01/04, and 64-byte input and output reports are accepted. Other devices sharing this identifier may be indistinguishable. Do not connect two devices of the same model at the same time.
 4. Launch `XInputBridge.exe`, confirm both USB and Xbox 360 are connected on Overview, verify buttons and axes in Input test, then start the game.
-5. If duplicate inputs occur, disable Steam Input for the game, close other input translators, and ensure the game receives input only from the virtual controller. This program does not hide the physical HID device or modify system device filtering. If an input gets stuck, click “Stop” and check “Diagnostics.”
+5. For duplicate input, exit Steam completely, enable **Settings → Output backend → Block NS Pro in Steam and keep Xbox 360 input**, then restart Steam. This affects all 057E:2009 controllers even after the bridge exits. Exit Steam and uncheck the option to undo it.
 
 ### Controls and testing
 
@@ -278,16 +237,7 @@ Change the language in Settings without interrupting input. Touch slider adds in
 
 ### Build from source
 
-These commands target the current branch. For the v1.0.0 tag archive, follow its bundled README. Run `out\Tests.exe --verify` after building for guided button checks. Use Windows PowerShell, Visual Studio Build Tools with MSBuild and Roslyn C# 7.3 or newer, .NET Framework 4.8 and Python 3.
-
-~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
-python scripts/restore-client.py
-.\out\Tests.exe --ui
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
-~~~
-
-The restore script extracts only the reviewed x64 DLL and verifies its SHA-256. Close the game and other bridge instances before live tests. Keep captures and settings private.
+Install PowerShell 7, Visual Studio C++ Build Tools (x64), the Windows SDK, CMake 3.21 or newer, Ninja and Python 3. Run `python scripts/restore-client.py`, then `./scripts/package.ps1` to build and test the native app and create a ZIP and SHA-256 checksum under `out/`. The C17 source is in `native/`.
 
 ### License and source
 

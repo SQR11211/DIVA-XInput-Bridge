@@ -1,4 +1,4 @@
-﻿# Copyright (c) 2026 SQR11211.
+# Copyright (c) 2026 SQR11211.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # This file is part of DIVA XInput Bridge.
@@ -24,10 +24,11 @@ if ((Get-BridgeHash $Client) -ne '00303f99e1968d523fbd08a7c691d60d145b7335059ec5
 & "$PSScriptRoot\build.ps1"
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$version = (Get-Item out\XInputBridge.exe).VersionInfo.ProductVersion
+$version = (Get-Item out\cpu\XInputBridge.exe).VersionInfo.ProductVersion
+if ($version -ne '2.0.0') { throw 'Unexpected executable version' }
 $archive = "DIVA-XInput-Bridge-v$version-win-x64.zip"
 $dest = Join-Path "$PSScriptRoot\..\out" $archive
-$source = @('out\XInputBridge.exe', $Client, 'README.md','LICENSE','THIRD_PARTY_NOTICES.txt','CHANGELOG.md')
+$source = @('out\cpu\XInputBridge.exe', $Client, 'README.md','LICENSE','THIRD_PARTY_NOTICES.txt','CHANGELOG.md')
 $stream = [IO.File]::Open($dest,[IO.FileMode]::Create)
 try {
     $zip = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
@@ -50,4 +51,3 @@ try {
 $hash = Get-BridgeHash $dest
 "$hash  $archive" | Set-Content -Encoding ASCII "$dest.sha256"
 Write-Output "$dest  $hash"
-

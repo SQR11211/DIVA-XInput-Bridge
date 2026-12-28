@@ -1,5 +1,11 @@
 # 更新紀錄 / 更新履歴 / Changelog
 
+## v2.0.0
+
+- 主程式從 C# 遷移至原生 C17，新增 Steam NS Pro 輸入封鎖開關，修正 PG-SW056 重插時誤觸左滑。輸入延遲可能與舊版略有差異，請自行重新校準遊戲判定時間。
+- Migrated from C# to native C17, added an optional Steam NS Pro input filter and fixed phantom left slides on USB reconnection. Input latency may differ slightly. Recalibrate the timing offset in your game.
+- C# からネイティブ C17 に移行し、Steam の NS Pro 入力を無効にする設定を追加しました。USB 再接続時の左スライド誤入力も修正しました。入力遅延がわずかに変わる場合があるため、ゲーム内の判定タイミングを再調整してください。
+
 ## v1.2.0
 
 - 重構為單一原生 DDB 繪製架構（外觀不變），大幅改善切頁流暢度與 120 Hz 平滑滾輪捲動、點擊展開中的下拉選單可直接收回，並依程式語系動態切換「已在執行中」提示。修復初次連線非零軸偏移、USB 冷重插瞬間右偏，以及按 HOME 開啟 Windows 覆蓋介面（如 Xbox Game Bar）時的 150 ms 逾時斷線問題。

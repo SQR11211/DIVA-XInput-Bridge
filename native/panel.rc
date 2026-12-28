@@ -1,3 +1,26 @@
 // Copyright (c) 2026 SQR11211
 // SPDX-License-Identifier: GPL-3.0-or-later
 101 RCDATA "pad.xpress"
+
+1 VERSIONINFO
+ FILEVERSION 2,0,0,0
+ PRODUCTVERSION 2,0,0,0
+ FILEOS 0x40004
+ FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "DIVA XInput Bridge"
+            VALUE "FileVersion", "2.0.0"
+            VALUE "ProductName", "DIVA XInput Bridge"
+            VALUE "ProductVersion", "2.0.0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 SQR11211"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

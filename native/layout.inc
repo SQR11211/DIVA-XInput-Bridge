@@ -352,7 +352,7 @@ static const Band bandsAbout[]={
 };
 static const Cell cellsAbout[]={
 {UiLabel,2,0xe5eaf0,0x000000,0,{L"關於",L"About",L"このアプリについて"}},
-{UiLabel,1,0x66c0f4,0x000000,0,{L"DIVA XInput Bridge   /   v1.2.0  ·  C17",L"DIVA XInput Bridge   /   v1.2.0  ·  C17",L"DIVA XInput Bridge   /   v1.2.0  ·  C17"}},
+{UiLabel,1,0x66c0f4,0x000000,0,{L"DIVA XInput Bridge   /   v2.0.0  ·  C17",L"DIVA XInput Bridge   /   v2.0.0  ·  C17",L"DIVA XInput Bridge   /   v2.0.0  ·  C17"}},
 {UiLabel,0,0xa7b5c5,0x000000,0,{L"Project DIVA 專用 Windows x64 控制器轉譯工具。",L"Windows x64 controller bridge for Project DIVA.",L"Project DIVA 用のコントローラー変換ツール（Windows x64）"}},
 {UiLabel,0,0xa7b5c5,0x000000,0,{L"目標機型",L"Target model",L"対応機種"}},
 {UiLabel,0,0xe5eaf0,0x000000,0,{L"iPega PG-SW056",L"iPega PG-SW056",L"iPega PG-SW056"}},
