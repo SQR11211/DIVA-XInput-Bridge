@@ -22,18 +22,21 @@ ReportKind decode(Session *session, const uint8_t *b, int length, int64_t now,
         session->startup = session->calibration = 0;
     if (length == 64 && b[0] != 0x30) {
         bool usb = b[0] == 0x81 && (b[1] == 1 || b[1] == 2);
-        bool mode = b[0] == 0x21 && b[13] == 0x80 && b[14] == 0x30;
+        // The 0x03 and 0x40 ACKs during replug carry no player input. Keep the
+        // last centered sample for the subsequent 0x603D calibration check.
+        bool ack = b[0] == 0x21 && b[13] == 0x80 &&
+                   (b[14] == 0x03 || b[14] == 0x30 || b[14] == 0x40);
         bool read = b[0] == 0x21 && b[13] == 0x90 && b[14] == 0x10 && b[17] == 0 && b[18] == 0;
         bool factory = read && b[15] == 0x3d && b[16] == 0x60 && b[19] == 0x19;
         bool user = read && b[15] == 0x10 && b[16] == 0x80 && b[19] == 0x18;
         // Replies carry no new player state. A reply flood must not keep a key down.
-        if ((usb || mode || factory || user) && session->replies < 3) {
+        if ((usb || ack || factory || user) && session->replies < 3) {
             session->replies++;
             session->calibration = 0;
             if (opening && usb && b[1] == 1) {
                 session->startup = 16;
                 session->deadline = now + 1000000 * 15 / 100;
-            } else if (!mode)
+            } else if (!ack)
                 session->startup = 0;
             if (factory && session->centered) {
                 session->calibration = 3;

@@ -53,6 +53,44 @@ static int compare(const char *path) {
     return 0;
 }
 
+static void replug_checks(void) {
+    MappingOptions o = defaults();
+    uint8_t idle[64] = {0x30, 1, 0, 0, 0, 0, 0, 8, 127, 0, 8, 127};
+    uint8_t ack[64] = {0x21, [13] = 0x80, 0x03};
+    uint8_t factory[64] = {0x21, [13] = 0x90, 0x10, 0x3d, 0x60, 0, 0, 0x19};
+    uint8_t left[64] = {0x30, 0x27, 0, 0, 0, 0, 0, 0, 127, 0, 8, 127};
+    for (int mode = 0; mode < 3; mode++) {
+        Stream s = {0};
+        o.SliderMode = mode;
+        // PG-SW056 replug: the second ACK immediately precedes the factory read.
+        CHECK(stream_step(&s, &o, idle, 64, 237500) == Input);
+        ack[14] = 0x03;
+        CHECK(stream_step(&s, &o, ack, 64, 245506) == Reply);
+        CHECK(stream_step(&s, &o, idle, 64, 269500) == Input);
+        ack[14] = 0x40;
+        CHECK(stream_step(&s, &o, ack, 64, 277523) == Reply);
+        CHECK(stream_step(&s, &o, factory, 64, 285528) == Reply);
+        for (int i = 0; i < 3; i++) {
+            CHECK(stream_step(&s, &o, left, 64, 293549 + i * 8000) == Input);
+            CHECK(s.view.input.LX == 2048 && !s.view.output.sThumbLX);
+        }
+        CHECK(!s.view.bad && s.view.replies == 3 && s.view.corrected == 3);
+        CHECK(stream_step(&s, &o, left, 64, 317560) == Input && !s.view.input.LX);
+        if (!mode)
+            CHECK(s.view.output.sThumbLX == -32767);
+    }
+    Stream s = {0};
+    CHECK(stream_step(&s, &o, idle, 64, 0) == Input);
+    CHECK(stream_step(&s, &o, ack, 64, 1000) == Reply);
+    CHECK(stream_step(&s, &o, left, 64, 2000) == Input && !s.view.input.LX);
+    ack[14] = 0x41;
+    CHECK(stream_step(&s, &o, ack, 64, 3000) == Invalid);
+    ack[14] = 0x03;
+    for (int i = 0; i < 3; i++)
+        CHECK(stream_step(&s, &o, ack, 64, 4000 + i) == Reply);
+    CHECK(stream_step(&s, &o, ack, 64, 5000) == Invalid);
+}
+
 static void stream_checks(void) {
     MappingOptions o = defaults();
     Stream s = {0};
@@ -130,6 +168,7 @@ static void legacy_checks(const wchar_t *path) {
     CHECK(!fclose(f) && !load_profile(path, &o));
 }
 int main(int argc, char **argv) {
+    replug_checks();
     stream_checks();
     if (argc == 2)
         return compare(argv[1]);
